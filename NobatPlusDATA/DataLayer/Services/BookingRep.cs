@@ -719,7 +719,12 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 if (block.WorkerID != booking.WorkerID) throw new InvalidOperationException("بازه زمانی متعلق به این خدمات دهنده نیست.");
                 if (!block.IsActive || !block.IsBookable) throw new InvalidOperationException("بازه زمانی انتخاب‌شده قابل رزرو نیست.");
-                if (await _context.Bookings.AnyAsync(x => x.ScheduleBlockID == block.ID && x.ID != excludedBookingId && !x.IsCancelled))
+                if (await _context.Bookings.AnyAsync(x =>
+                    x.ScheduleBlockID == block.ID &&
+                    x.ID != excludedBookingId &&
+                    !x.IsCancelled &&
+                    x.Status != "2" &&
+                    x.Status != "6"))
                     throw new InvalidOperationException("این بازه زمانی قبلاً رزرو شده است.");
 
                 booking.BookingDate = block.StartDateTime;
@@ -880,7 +885,9 @@ namespace NobatPlusDATA.DataLayer.Services
                 var workTimes = await _context.WorkTimes.AsNoTracking().Where(x => x.WorkerID == workerId).ToListAsync();
                 var leaves = await _context.WorkerPacifics.AsNoTracking().Where(x => x.WorkerID == workerId && x.PacificStartDate < toDate && x.PacificEndDate > fromDate).ToListAsync();
                 var bookings = await _context.Bookings.AsNoTracking()
-                    .Where(x => !x.IsCancelled && (x.WorkerID == workerId || (customerId > 0 && x.CustomerID == customerId)) && x.BookingDate < toDate.AddDays(1) && x.BookingDate >= fromDate.AddDays(-1))
+                    .Where(x => !x.IsCancelled && x.Status != "2" && x.Status != "6" &&
+                        (x.WorkerID == workerId || (customerId > 0 && x.CustomerID == customerId)) &&
+                        x.BookingDate < toDate.AddDays(1) && x.BookingDate >= fromDate.AddDays(-1))
                     .Select(x => new { x.BookingDate, Duration = x.ServiceDurationMinutesSnapshot ?? 30, Rest = x.RestTimeMinutesSnapshot ?? 0 }).ToListAsync();
 
                 var slots = new List<PublicBookingSlotDTO>();
@@ -1047,7 +1054,7 @@ namespace NobatPlusDATA.DataLayer.Services
 
             var existingBookingsQuery = _context.Bookings.AsNoTracking()
                 .Where(b => (b.WorkerID == workerId) || (b.CustomerID == customerId))
-                .Where(b => !b.IsCancelled);
+                .Where(b => !b.IsCancelled && b.Status != "2" && b.Status != "6");
 
             if (bookingId > 0)
             {
@@ -1383,7 +1390,7 @@ namespace NobatPlusDATA.DataLayer.Services
             };
         }
 
-        public async Task<BitResultObject> UpdatePaymentBookingsStatus(PaymentHistory paymentHistory)
+        public async Task<BitResultObject> UpdatePaymentBookingsStatus(PaymentHistory paymentHistory, bool paymentSucceeded = true)
         {
             BitResultObject result = new BitResultObject();
             try
@@ -1394,26 +1401,35 @@ namespace NobatPlusDATA.DataLayer.Services
                     result.Status = false;
                 }
 
-                else if (paymentHistory.Payment.PaymentLevel == 0 || paymentHistory.Payment.PaymentLevel == 4)
+                else
                 {
-                    var payBookings = paymentHistory.Payment.PaymentBookings;
-                    foreach (var item in payBookings)
-                    {
-                        var booking = item.Booking;
-                        booking.Status = 6.ToString(); // پرداخت نشده
-                        await _context.SaveChangesAsync();
-                    }
-                }
+                    // PaymentHistory از درگاه با AsNoTracking خوانده می‌شود؛
+                    // بنابراین پرداخت و رزروها را دوباره به‌صورت tracked می‌خوانیم.
+                    var trackedHistory = await _context.PaymentHistories
+                        .Include(x => x.Payment)
+                            .ThenInclude(x => x.PaymentBookings)
+                                .ThenInclude(x => x.Booking)
+                        .SingleOrDefaultAsync(x => x.ID == paymentHistory.ID);
 
-                else if (paymentHistory.Payment.PaymentLevel == 2 || paymentHistory.Payment.PaymentLevel == 3)
-                {
-                    var payBookings = paymentHistory.Payment.PaymentBookings;
-                    foreach (var item in payBookings)
+                    if (trackedHistory?.Payment == null)
                     {
-                        var booking = item.Booking;
-                        booking.Status = 1.ToString(); // پرداخت شده
-                        await _context.SaveChangesAsync();
+                        result.Status = false;
+                        result.ErrorMessage = "پرداخت مرتبط با سابقه پرداخت یافت نشد";
+                        return result;
                     }
+
+                    if (!paymentSucceeded || trackedHistory.Payment.PaymentLevel == 0 || trackedHistory.Payment.PaymentLevel == 4)
+                    {
+                        foreach (var item in trackedHistory.Payment.PaymentBookings ?? new List<PaymentBooking>())
+                            item.Booking.Status = 6.ToString(); // پرداخت نشده
+                    }
+                    else if (trackedHistory.Payment.PaymentLevel == 2 || trackedHistory.Payment.PaymentLevel == 3)
+                    {
+                        foreach (var item in trackedHistory.Payment.PaymentBookings ?? new List<PaymentBooking>())
+                            item.Booking.Status = 1.ToString(); // پرداخت شده
+                    }
+
+                    await _context.SaveChangesAsync();
                 }
             }
             catch (Exception ex)

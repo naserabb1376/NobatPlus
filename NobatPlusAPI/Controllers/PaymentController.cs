@@ -401,8 +401,10 @@ namespace NobatPlusAPI.Controllers
                 {
                     if (invoice.Status != PaymentFetchResultStatus.ReadyForVerifying)
                     {
-                        var failed = await _billingRep.SaveGatewayAttemptAsync(history.ID, false, null, invoice.Message);
+                        var failed = await _billingRep.FailGatewayPaymentAsync(history.ID, invoice.Message);
                         if (!failed.Status) throw new InvalidOperationException(failed.ErrorMessage);
+                        var bookingStatus = await _bookingRep.UpdatePaymentBookingsStatus(history, false);
+                        if (!bookingStatus.Status) throw new InvalidOperationException(bookingStatus.ErrorMessage);
                         return await BuildPaymentVerificationResponseAsync(history.ID, false, null,
                             invoice.Message ?? "پرداخت قابل تایید نیست", browserCallback);
                     }
@@ -411,8 +413,10 @@ namespace NobatPlusAPI.Controllers
                     message = verified.Message;
                     if (verified.Status != PaymentVerifyResultStatus.Succeed && verified.Status != PaymentVerifyResultStatus.AlreadyVerified)
                     {
-                        var failed = await _billingRep.SaveGatewayAttemptAsync(history.ID, false, null, message);
+                        var failed = await _billingRep.FailGatewayPaymentAsync(history.ID, message);
                         if (!failed.Status) throw new InvalidOperationException(failed.ErrorMessage);
+                        var bookingStatus = await _bookingRep.UpdatePaymentBookingsStatus(history, false);
+                        if (!bookingStatus.Status) throw new InvalidOperationException(bookingStatus.ErrorMessage);
                         return await BuildPaymentVerificationResponseAsync(history.ID, false, null,
                             message ?? "پرداخت ناموفق بود", browserCallback);
                     }
