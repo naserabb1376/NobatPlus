@@ -46,7 +46,6 @@ namespace NobatPlusAPI.Controllers
         [HttpPost("GetAllDiscounts_Base")]
         public async Task<ActionResult<ListResultObject<DiscountVM>>> GetAllDiscounts_Base(GetDiscountListRequestBody requestBody)
         {
-            if (User.GetCurrentRoleId() != 4) return Forbid();
             if (!ModelState.IsValid)
             {
                 return BadRequest(requestBody);

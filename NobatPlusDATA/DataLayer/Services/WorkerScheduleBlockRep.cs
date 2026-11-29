@@ -153,8 +153,12 @@ namespace NobatPlusDATA.DataLayer.Services
             if (!string.IsNullOrWhiteSpace(searchText)) query = query.Where(x => x.Title.Contains(searchText) || (x.Description != null && x.Description.Contains(searchText)));
 
             status = status?.Trim().ToLowerInvariant() ?? "";
-            if (status == "available") query = query.Where(x => x.IsActive && x.IsBookable && !x.Bookings.Any(b => !b.IsCancelled));
-            else if (status == "reserved") query = query.Where(x => x.Bookings.Any(b => !b.IsCancelled));
+            if (status == "available") query = query.Where(x =>
+                x.IsActive &&
+                x.IsBookable &&
+                !x.Bookings.Any(b => !b.IsCancelled && b.Status != "2" && b.Status != "6"));
+            else if (status == "reserved") query = query.Where(x =>
+                x.Bookings.Any(b => !b.IsCancelled && b.Status != "2" && b.Status != "6"));
             else if (status == "blocked") query = query.Where(x => !x.IsActive || !x.IsBookable);
             return query;
         }
@@ -168,7 +172,10 @@ namespace NobatPlusDATA.DataLayer.Services
 
         private async Task<WorkerScheduleBlockDTO> MapAsync(WorkerScheduleBlock row, long customerId, long discountId)
         {
-            var activeBooking = row.Bookings?.Where(x => !x.IsCancelled).OrderByDescending(x => x.ID).FirstOrDefault();
+            var activeBooking = row.Bookings?
+                .Where(x => !x.IsCancelled && x.Status != "2" && x.Status != "6")
+                .OrderByDescending(x => x.ID)
+                .FirstOrDefault();
             var pricing = await ResolvePricingAsync(row);
             var discount = row.ServiceManagementID.HasValue
                 ? await GetDiscountPercentAsync(row.WorkerID, row.ServiceManagementID.Value, customerId, discountId)
@@ -269,7 +276,12 @@ namespace NobatPlusDATA.DataLayer.Services
             return Math.Clamp(await service.Concat(customer).Concat(assignment).Select(x => (int?)x).MaxAsync() ?? 0, 0, 100);
         }
 
-        private Task<bool> HasActiveBookingAsync(long blockId) => _context.Bookings.AnyAsync(x => x.ScheduleBlockID == blockId && !x.IsCancelled);
+        private Task<bool> HasActiveBookingAsync(long blockId) =>
+            _context.Bookings.AnyAsync(x =>
+                x.ScheduleBlockID == blockId &&
+                !x.IsCancelled &&
+                x.Status != "2" &&
+                x.Status != "6");
         private static BitResultObject Fail(BitResultObject result, string message) { result.Status = false; result.ErrorMessage = message; return result; }
         private static bool MatchDayOfWeek(string dayName, DayOfWeek dayOfWeek)
         {

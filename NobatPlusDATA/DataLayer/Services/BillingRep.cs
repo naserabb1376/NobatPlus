@@ -65,6 +65,29 @@ public class BillingRep : IBillingRep
         return row.ID;
     });
 
+    public Task<BitResultObject> FailGatewayPaymentAsync(long historyId, string? message) => WriteAsync(async () =>
+    {
+        var history = await _context.PaymentHistories
+            .Include(x => x.Payment)
+            .SingleAsync(x => x.ID == historyId);
+
+        if (history.PaymentStatus)
+            return history.ID;
+
+        var payment = history.Payment;
+        history.GatewayRequestState = "failed";
+        history.GatewayMessage = message;
+        history.UpdateDate = DateTime.Now;
+
+        payment.PaymentFinished = false;
+        payment.RemainAmount = Math.Max(0, payment.AllPaymentAmount - payment.PayedAmount);
+        payment.PaymentStatus = payment.PayedAmount > 0 ? "partially_paid" : "failed";
+        payment.UpdateDate = DateTime.Now;
+
+        await _context.SaveChangesAsync();
+        return history.ID;
+    });
+
     public async Task<RowResultObject<PaymentVerificationContext>> GetPaymentVerificationContextAsync(long historyId)
     {
         var result = new RowResultObject<PaymentVerificationContext>();
