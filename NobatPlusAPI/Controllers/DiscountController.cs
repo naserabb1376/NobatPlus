@@ -91,10 +91,8 @@ namespace NobatPlusAPI.Controllers
         }
 
         [HttpPost("AddDiscount")]
-        [HttpPost("AddDiscount_Base")]
         public async Task<ActionResult<BitResultObject>> AddDiscount(AddEditDiscountRequestBody requestBody)
         {
-            if (User.GetCurrentRoleId() != 4) return Forbid();
             if (!ModelState.IsValid)
             {
                 return BadRequest(requestBody);
@@ -179,7 +177,6 @@ namespace NobatPlusAPI.Controllers
         [HttpPut("EditDiscount_Base")]
         public async Task<ActionResult<BitResultObject>> EditDiscount_Base(AddEditDiscountRequestBody requestBody)
         {
-            if (User.GetCurrentRoleId() != 4) return Forbid();
             var result = new BitResultObject();
             if (!ModelState.IsValid)
             {
@@ -258,10 +255,8 @@ namespace NobatPlusAPI.Controllers
         }
 
         [HttpDelete("DeleteDiscount")]
-        [HttpDelete("DeleteDiscount_Base")]
         public async Task<ActionResult<BitResultObject>> DeleteDiscount(GetRowRequestBody requestBody)
         {
-            if (User.GetCurrentRoleId() != 4) return Forbid();
             if (!ModelState.IsValid)
             {
                 return BadRequest(requestBody);
