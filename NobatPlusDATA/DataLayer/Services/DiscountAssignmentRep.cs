@@ -155,8 +155,22 @@ namespace NobatPlusDATA.DataLayer.Services
                         .AsNoTracking()
                         .Include(x => x.Discount)
                         .Include(x => x.Admin).ThenInclude(x => x.Person)
-                        .Include(x => x.Worker).ThenInclude(x => x.Person)
-                        .Where(x =>
+                        .Include(x => x.Worker).ThenInclude(x => x.Person);
+
+                    if (DiscountId > 0)
+                    {
+                        query = query.Where(x => x.DiscountId == DiscountId);
+                    }
+                    if (AdminId > 0)
+                    {
+                        query = query.Where(x => x.AdminId == AdminId);
+                    }
+                    if (WorkerId > 0)
+                    {
+                        query = query.Where(x => x.WorkerId == WorkerId);
+                    }
+
+                    query =  query.Where(x =>
                             x.DiscountId == DiscountId && x.AdminId == AdminId &&
                             ((!string.IsNullOrEmpty(x.Discount.DiscountCode) && x.Discount.DiscountCode.Contains(searchText)) ||
                             (!string.IsNullOrEmpty(x.Discount.DiscountAmount.ToString()) && x.Discount.DiscountAmount.ToString().Contains(searchText)) ||
@@ -173,6 +187,7 @@ namespace NobatPlusDATA.DataLayer.Services
                             (x.CreateDate.HasValue && x.CreateDate.Value.ToString().Contains(searchText)) ||
                             (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
                         ));
+
                 }
 
                 if (WorkerId > 0)

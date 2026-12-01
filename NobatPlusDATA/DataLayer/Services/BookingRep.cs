@@ -938,7 +938,15 @@ namespace NobatPlusDATA.DataLayer.Services
             var now = DateTime.Now.ToShamsi();
             var service = from sd in _context.ServiceDiscounts join d in _context.Discounts on sd.DiscountId equals d.ID where sd.ServiceManagementId == serviceId && (sd.WorkerId == null || sd.WorkerId <= 0 || sd.WorkerId == workerId) && d.StartDate <= now && d.EndDate >= now && !d.CodeRequired select d.DiscountAmount;
             var customer = from cd in _context.CustomerDiscounts join d in _context.Discounts on cd.DiscountId equals d.ID where customerId > 0 && cd.CustomerId == customerId && (cd.WorkerId <= 0 || cd.WorkerId == workerId) && d.StartDate <= now && d.EndDate >= now && !d.CodeRequired select d.DiscountAmount;
-            var assignment = from da in _context.DiscountAssignments join d in _context.Discounts on da.DiscountId equals d.ID where (da.WorkerId == workerId || ((da.WorkerId == null || da.WorkerId <= 0) && da.AdminId != null && da.AdminId > 0)) && d.StartDate <= now && d.EndDate >= now && !d.CodeRequired select d.DiscountAmount;
+            var assignment = from da in _context.DiscountAssignments
+                             join d in _context.Discounts on da.DiscountId equals d.ID
+                             where (da.WorkerId == workerId ||
+                                    ((da.WorkerId == null || da.WorkerId <= 0) && da.AdminId != null && da.AdminId > 0))
+                                   && !d.ServiceDiscounts.Any()
+                                   && !d.CustomerDiscounts.Any()
+                                   && d.StartDate <= now && d.EndDate >= now
+                                   && !d.CodeRequired
+                             select d.DiscountAmount;
             return Math.Clamp(await service.Concat(customer).Concat(assignment).Select(x => (int?)x).MaxAsync() ?? 0, 0, 100);
         }
 

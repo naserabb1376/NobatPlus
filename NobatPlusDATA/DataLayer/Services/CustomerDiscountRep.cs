@@ -147,13 +147,28 @@ namespace NobatPlusDATA.DataLayer.Services
             ListResultObject<CustomerDiscount> results = new ListResultObject<CustomerDiscount>();
             try
             {
-                var query = _context.CustomerDiscounts
+             IQueryable<CustomerDiscount> query = _context.CustomerDiscounts
                 .AsNoTracking()
                 .Include(x => x.Discount)
                 .Include(x => x.Customer).ThenInclude(x => x.Person)
-                .Include(x => x.Worker).ThenInclude(x => x.Person)
-                .Where(x =>
-                    (x.DiscountId == DiscountId && x.CustomerId == CustomerId && x.WorkerId == WorkerId) &&
+                .Include(x => x.Worker).ThenInclude(x => x.Person);
+
+                if (DiscountId > 0)
+                {
+                    query = query.Where(x=> x.DiscountId == DiscountId);
+                }
+
+                if (CustomerId > 0)
+                {
+                    query = query.Where(x => x.CustomerId == CustomerId);
+                }
+
+                if (WorkerId > 0)
+                {
+                    query = query.Where(x => x.WorkerId == WorkerId);
+                }
+
+                query = query.Where(x =>
                     (
                         (!string.IsNullOrEmpty(x.Discount.DiscountCode.ToString()) && x.Discount.DiscountCode.ToString().Contains(searchText)) ||
                         (!string.IsNullOrEmpty(x.Discount.DiscountAmount.ToString()) && x.Discount.DiscountAmount.ToString().Contains(searchText)) ||
@@ -170,6 +185,7 @@ namespace NobatPlusDATA.DataLayer.Services
                         (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
                     )
                 );
+
                 results.TotalCount = query.Count();
                 results.PageCount = DbTools.GetPageCount(results.TotalCount, pageSize);
                 results.Results = await query.OrderByDescending(x => x.CreateDate)

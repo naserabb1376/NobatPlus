@@ -3,6 +3,14 @@ using System.ComponentModel.DataAnnotations;
 
 namespace NobatPlusAPI.Models.ServiceDiscount
 {
+   
+    public class AddEditServiceDiscountRequestBodyList
+    {
+
+        [Display(Name = "خدمات مورد تخفیف")]
+        public List<AddEditServiceDiscountRequestBody> ServiceDiscounts { get; set; } = new List<AddEditServiceDiscountRequestBody>();
+    }
+
     public class AddEditServiceDiscountRequestBody
     {
         public long ID { get; set; } = 0;
@@ -15,12 +23,10 @@ namespace NobatPlusAPI.Models.ServiceDiscount
         public long ServiceID { get; set; }
 
         [Display(Name = "کد خدمات دهنده")]
-        [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
-        public long WorkerID { get; set; }
+        public long? WorkerID { get; set; }
 
         [Display(Name = "کد مدیر")]
-        [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
-        public long AdminID { get; set; }
+        public long? AdminID { get; set; }
         public string? Description { get; set; }
     }
 }

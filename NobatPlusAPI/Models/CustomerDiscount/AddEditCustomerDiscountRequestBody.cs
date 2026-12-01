@@ -1,4 +1,5 @@
 ﻿using Domain;
+using NobatPlusAPI.Models.ServiceDiscount;
 using System.ComponentModel.DataAnnotations;
 
 namespace NobatPlusAPI.Models.CustomerDiscount
@@ -23,6 +24,14 @@ namespace NobatPlusAPI.Models.CustomerDiscount
         public long WorkerId { get; set; }
 
         public string? Description { get; set; }
+
+    }
+
+    public class AddEditCustomerDiscountRequestBodyList
+    {
+        [Display(Name = "مشتریان مورد تخفیف")]
+        public List<AddEditCustomerDiscountRequestBody> CustomerDiscounts { get; set; } = new List<AddEditCustomerDiscountRequestBody>();
+
 
     }
 }

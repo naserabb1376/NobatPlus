@@ -155,18 +155,21 @@ namespace NobatPlusDATA.DataLayer.Services
              .Include(x => x.Admin).ThenInclude(x => x.Person)
              .Include(x => x.Worker).ThenInclude(x => x.Person)
              .Include(x => x.ServiceManagement);
-
+                if (DiscountId > 0)
+                {
+                    query = query.Where(x => x.DiscountId == DiscountId);
+                }
+                if (ServiceManagementId > 0)
+                {
+                    query = query.Where(x => x.ServiceManagementId == ServiceManagementId);
+                }
                 if (AdminId > 0)
                 {
-                    query = query.Where(x => x.DiscountId == DiscountId && x.ServiceManagementId == ServiceManagementId && x.AdminId == AdminId);
+                    query = query.Where(x => x.AdminId == AdminId);
                 }
-                else if (WorkerId > 0)
+                if (WorkerId > 0)
                 {
-                    query = query.Where(x => x.DiscountId == DiscountId && x.ServiceManagementId == ServiceManagementId && x.WorkerId == WorkerId);
-                }
-                else
-                {
-                    query = query.Where(x => x.DiscountId == DiscountId && x.ServiceManagementId == ServiceManagementId);
+                    query = query.Where(x =>  x.WorkerId == WorkerId);
                 }
 
                 query = query.Where(x =>

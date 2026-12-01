@@ -199,37 +199,144 @@ namespace NobatPlusAPI.Tools
          ;
 
             CreateMap<CustomerDiscount, CustomerDiscountVM>()
-          .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src => src.Worker.WorkerName))
-          .ForMember(dest => dest.DiscountCode, opt => opt.MapFrom(src => src.Discount.DiscountCode))
-          .ForMember(dest => dest.DiscountAmount, opt => opt.MapFrom(src => src.Discount.DiscountAmount))
-          .ForMember(dest => dest.WorkerName, opt => opt.MapFrom(src => src.Worker.Person.FirstName + " " + src.Worker.Person.LastName))
-          .ForMember(dest => dest.CustomerName, opt => opt.MapFrom(src => src.Customer.Person.FirstName + " " + src.Customer.Person.LastName))
-          ;
+
+      .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src =>
+          src.Worker != null
+              ? src.Worker.WorkerName ?? string.Empty
+              : string.Empty))
+
+      .ForMember(dest => dest.DiscountCode, opt => opt.MapFrom(src =>
+          src.Discount != null
+              ? src.Discount.DiscountCode ?? string.Empty
+              : string.Empty))
+
+      .ForMember(dest => dest.DiscountAmount, opt => opt.MapFrom(src =>
+          src.Discount != null
+              ? src.Discount.DiscountAmount
+              : 0))
+
+      .ForMember(dest => dest.WorkerName, opt => opt.MapFrom(src =>
+          src.Worker != null && src.Worker.Person != null
+              ? ((src.Worker.Person.FirstName ?? string.Empty) + " " +
+                 (src.Worker.Person.LastName ?? string.Empty)).Trim()
+              : string.Empty))
+
+      .ForMember(dest => dest.CustomerName, opt => opt.MapFrom(src =>
+          src.Customer != null && src.Customer.Person != null
+              ? ((src.Customer.Person.FirstName ?? string.Empty) + " " +
+                 (src.Customer.Person.LastName ?? string.Empty)).Trim()
+              : string.Empty));
 
             CreateMap<DiscountAssignment, DiscountAssignmentVM>()
-       .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src => src.Worker.WorkerName))
-       .ForMember(dest => dest.DiscountCode, opt => opt.MapFrom(src => src.Discount.DiscountCode))
-       .ForMember(dest => dest.DiscountAmount, opt => opt.MapFrom(src => src.Discount.DiscountAmount))
-       .ForMember(dest => dest.WorkerName, opt => opt.MapFrom(src => src.Worker.Person.FirstName + " " + src.Worker.Person.LastName))
-       .ForMember(dest => dest.AdminFullName, opt => opt.MapFrom(src => src.Admin.Person.FirstName + " " + src.Admin.Person.LastName))
-       ;
+
+      .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src =>
+          src.Worker != null
+              ? src.Worker.WorkerName ?? string.Empty
+              : string.Empty))
+
+      .ForMember(dest => dest.DiscountCode, opt => opt.MapFrom(src =>
+          src.Discount != null
+              ? src.Discount.DiscountCode ?? string.Empty
+              : string.Empty))
+
+      .ForMember(dest => dest.DiscountAmount, opt => opt.MapFrom(src =>
+          src.Discount != null
+              ? src.Discount.DiscountAmount
+              : 0))
+
+      .ForMember(dest => dest.WorkerName, opt => opt.MapFrom(src =>
+          src.Worker != null && src.Worker.Person != null
+              ? ((src.Worker.Person.FirstName ?? string.Empty) + " " +
+                 (src.Worker.Person.LastName ?? string.Empty)).Trim()
+              : string.Empty))
+
+      .ForMember(dest => dest.AdminFullName, opt => opt.MapFrom(src =>
+          src.Admin != null && src.Admin.Person != null
+              ? ((src.Admin.Person.FirstName ?? string.Empty) + " " +
+                 (src.Admin.Person.LastName ?? string.Empty)).Trim()
+              : string.Empty));
+
             CreateMap<Discount, DiscountVM>()
-       .ForMember(dest => dest.IsActive, opt => opt.MapFrom(src => src.StartDate <= DateTime.Now && src.EndDate >= DateTime.Now))
-       .ForMember(dest => dest.IsExpired, opt => opt.MapFrom(src => src.EndDate < DateTime.Now))
-       .ForMember(dest => dest.AssignmentCount, opt => opt.MapFrom(src => src.DiscountAssignments != null ? src.DiscountAssignments.Count(x => x.AdminId.HasValue || x.WorkerId.HasValue) : 0))
-       .ForMember(dest => dest.CustomerCount, opt => opt.MapFrom(src => src.CustomerDiscounts != null ? src.CustomerDiscounts.Count : 0))
-       .ForMember(dest => dest.ServiceCount, opt => opt.MapFrom(src => src.ServiceDiscounts != null ? src.ServiceDiscounts.Count : 0))
-       .ForMember(dest => dest.WorkerIds, opt => opt.MapFrom(src => src.DiscountAssignments != null ? src.DiscountAssignments.Where(x => x.WorkerId.HasValue).Select(x => x.WorkerId.GetValueOrDefault()).ToList() : new List<long>()))
-       .ForMember(dest => dest.CustomerIds, opt => opt.MapFrom(src => src.CustomerDiscounts != null ? src.CustomerDiscounts.Select(x => x.CustomerId).ToList() : new List<long>()))
-       .ForMember(dest => dest.ServiceIds, opt => opt.MapFrom(src => src.ServiceDiscounts != null ? src.ServiceDiscounts.Select(x => x.ServiceManagementId).ToList() : new List<long>()));
+
+    .ForMember(dest => dest.IsActive, opt => opt.MapFrom(src =>
+        src.StartDate <= DateTime.Now &&
+        src.EndDate >= DateTime.Now))
+
+    .ForMember(dest => dest.IsExpired, opt => opt.MapFrom(src =>
+        src.EndDate < DateTime.Now))
+
+    .ForMember(dest => dest.AssignmentCount, opt => opt.MapFrom(src =>
+        src.DiscountAssignments != null
+            ? src.DiscountAssignments.Count(x =>
+                x.AdminId.HasValue || x.WorkerId.HasValue)
+            : 0))
+
+    .ForMember(dest => dest.CustomerCount, opt => opt.MapFrom(src =>
+        src.CustomerDiscounts != null
+            ? src.CustomerDiscounts.Count
+            : 0))
+
+    .ForMember(dest => dest.ServiceCount, opt => opt.MapFrom(src =>
+        src.ServiceDiscounts != null
+            ? src.ServiceDiscounts.Count
+            : 0))
+
+    .ForMember(dest => dest.WorkerIds, opt => opt.MapFrom(src =>
+        src.DiscountAssignments != null
+            ? src.DiscountAssignments
+                .Where(x => x.WorkerId.HasValue)
+                .Select(x => x.WorkerId.Value)
+                .ToList()
+            : new List<long>()))
+
+    .ForMember(dest => dest.CustomerIds, opt => opt.MapFrom(src =>
+        src.CustomerDiscounts != null
+            ? src.CustomerDiscounts
+                .Select(x => x.CustomerId)
+                .ToList()
+            : new List<long>()))
+
+    .ForMember(dest => dest.ServiceIds, opt => opt.MapFrom(src =>
+        src.ServiceDiscounts != null
+            ? src.ServiceDiscounts
+                .Select(x => x.ServiceManagementId)
+                .ToList()
+            : new List<long>()));
+
             CreateMap<ServiceDiscount, ServiceDiscountVM>()
-     .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src => src.Worker.WorkerName))
-     .ForMember(dest => dest.DiscountCode, opt => opt.MapFrom(src => src.Discount.DiscountCode))
-     .ForMember(dest => dest.DiscountAmount, opt => opt.MapFrom(src => src.Discount.DiscountAmount))
-     .ForMember(dest => dest.WorkerName, opt => opt.MapFrom(src => src.Worker.Person.FirstName + " " + src.Worker.Person.LastName))
-     .ForMember(dest => dest.AdminFullName, opt => opt.MapFrom(src => src.Admin.Person.FirstName + " " + src.Admin.Person.LastName))
-     .ForMember(dest => dest.ServiceTitle, opt => opt.MapFrom(src => src.ServiceManagement.ServiceName))
-     ;
+
+     .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src =>
+         src.Worker != null
+             ? src.Worker.WorkerName ?? string.Empty
+             : string.Empty))
+
+     .ForMember(dest => dest.DiscountCode, opt => opt.MapFrom(src =>
+         src.Discount != null
+             ? src.Discount.DiscountCode ?? string.Empty
+             : string.Empty))
+
+     .ForMember(dest => dest.DiscountAmount, opt => opt.MapFrom(src =>
+         src.Discount != null
+             ? src.Discount.DiscountAmount
+             : 0))
+
+     .ForMember(dest => dest.WorkerName, opt => opt.MapFrom(src =>
+         src.Worker != null && src.Worker.Person != null
+             ? ((src.Worker.Person.FirstName ?? string.Empty) + " " +
+                (src.Worker.Person.LastName ?? string.Empty)).Trim()
+             : string.Empty))
+
+     .ForMember(dest => dest.AdminFullName, opt => opt.MapFrom(src =>
+         src.Admin != null && src.Admin.Person != null
+             ? ((src.Admin.Person.FirstName ?? string.Empty) + " " +
+                (src.Admin.Person.LastName ?? string.Empty)).Trim()
+             : string.Empty))
+
+     .ForMember(dest => dest.ServiceTitle, opt => opt.MapFrom(src =>
+         src.ServiceManagement != null
+             ? src.ServiceManagement.ServiceName ?? string.Empty
+             : string.Empty));
+
             CreateMap<ServiceOption, ServiceOptionVM>()
                 .ForMember(dest => dest.ServiceName, opt => opt.MapFrom(src => src.ServiceManagement.ServiceName));
             CreateMap<ServiceOptionValue, ServiceOptionValueVM>()

@@ -468,7 +468,7 @@ namespace NobatPlusAPI.Tools
 
         public static string GenerateDiscountCode(this string? inCode)
         {
-            if (!string.IsNullOrEmpty(inCode.Trim())) return inCode;
+            if (!string.IsNullOrEmpty(inCode?.Trim())) return inCode;
 
             int length = 12, groupSize = 4;
             if (length <= 0) throw new ArgumentOutOfRangeException(nameof(length));
