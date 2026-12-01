@@ -617,6 +617,8 @@ long discountId = 0
                 where (da.WorkerId == workerId
                        // اگر می‌خوای AdminId هم "عمومی" حساب شود:
                        || ((da.WorkerId == null || da.WorkerId <= 0) && da.AdminId != null && da.AdminId > 0))
+                      && !d.ServiceDiscounts.Any()
+                      && !d.CustomerDiscounts.Any()
                       && d.StartDate <= now && d.EndDate >= now
                       && (
                             (discountId <= 0 && d.CodeRequired == false) ||

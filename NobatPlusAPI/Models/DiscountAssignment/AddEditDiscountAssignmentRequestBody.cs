@@ -13,12 +13,10 @@ namespace NobatPlusAPI.Models.DiscountAssignment
         public long DiscountId { get; set; }
 
         [Display(Name = "کد مدیر")]
-        [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
-        public long AdminId { get; set; }
+        public long? AdminId { get; set; }
 
         [Display(Name = "کد خدمات دهنده")]
-        [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
-        public long WorkerId { get; set; }
+        public long? WorkerId { get; set; }
         public string? Description { get; set; }
 
     }

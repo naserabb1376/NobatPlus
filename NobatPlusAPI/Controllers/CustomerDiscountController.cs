@@ -88,7 +88,6 @@ namespace NobatPlusAPI.Controllers
         }
 
         [HttpPost("ExistCustomerDiscount_Base")]
-        [RequireRole(4)]
         public async Task<ActionResult<BitResultObject>> ExistCustomerDiscount_Base(GetRowRequestBody requestBody)
         {
             if (!ModelState.IsValid)
@@ -104,15 +103,14 @@ namespace NobatPlusAPI.Controllers
         }
 
         [HttpPost("AddCustomerDiscounts_Base")]
-        [RequireRole(4)]
-        public async Task<ActionResult<BitResultObject>> AddCustomerDiscounts_Base(List<AddEditCustomerDiscountRequestBody> requestBodyList)
+        public async Task<ActionResult<BitResultObject>> AddCustomerDiscounts_Base(AddEditCustomerDiscountRequestBodyList requestBodyList)
         {
             if (!ModelState.IsValid)
             {
                 return BadRequest(requestBodyList);
             }
 
-            var customerDiscounts = requestBodyList.Select(requestBody => new CustomerDiscount
+            var customerDiscounts = requestBodyList.CustomerDiscounts.Select(requestBody => new CustomerDiscount
             {
                 CreateDate = DateTime.Now.ToShamsi(),
                 Description = requestBody.Description,
@@ -145,8 +143,7 @@ namespace NobatPlusAPI.Controllers
 
 
         [HttpPut("EditCustomerDiscounts_Base")]
-        [RequireRole(4)]
-        public async Task<ActionResult<BitResultObject>> EditCustomerDiscounts_Base(List<AddEditCustomerDiscountRequestBody> requestBodyList)
+        public async Task<ActionResult<BitResultObject>> EditCustomerDiscounts_Base(AddEditCustomerDiscountRequestBodyList requestBodyList)
         {
             if (!ModelState.IsValid)
             {
@@ -155,7 +152,7 @@ namespace NobatPlusAPI.Controllers
 
             var resultList = new List<CustomerDiscount>();
 
-            foreach (var requestBody in requestBodyList)
+            foreach (var requestBody in requestBodyList.CustomerDiscounts)
             {
                 var theRow = await _CustomerDiscountRep.GetCustomerDiscountByIdAsync(requestBody.ID);
                 if (!theRow.Status)
@@ -198,15 +195,14 @@ namespace NobatPlusAPI.Controllers
 
 
         [HttpDelete("DeleteCustomerDiscounts_Base")]
-        [RequireRole(4)]
-        public async Task<ActionResult<BitResultObject>> DeleteCustomerDiscounts_Base(List<long> ids)
+        public async Task<ActionResult<BitResultObject>> DeleteCustomerDiscounts_Base(GetIdListRequestBody requestBody)
         {
             if (!ModelState.IsValid)
             {
-                return BadRequest(ids);
+                return BadRequest(requestBody);
             }
 
-            var result = await _CustomerDiscountRep.RemoveCustomerDiscountsAsync(ids);
+            var result = await _CustomerDiscountRep.RemoveCustomerDiscountsAsync(requestBody.IdList);
             if (result.Status)
             {
                 #region AddLog

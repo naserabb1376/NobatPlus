@@ -26,7 +26,6 @@ namespace NobatPlusAPI.Controllers
     [Route("ServiceDiscount")]
     [ApiController]
     [Authorize]
-    [RequireRole(4)]
     [Produces("application/json")]
 
     public class ServiceDiscountController : ControllerBase
@@ -91,22 +90,22 @@ namespace NobatPlusAPI.Controllers
         }
 
         [HttpPost("AddServiceDiscounts_Base")]
-        public async Task<ActionResult<BitResultObject>> AddServiceDiscounts_Base(List<AddEditServiceDiscountRequestBody> requestBodies)
+        public async Task<ActionResult<BitResultObject>> AddServiceDiscounts_Base(AddEditServiceDiscountRequestBodyList requestBody)
         {
             if (!ModelState.IsValid)
             {
-                return BadRequest(requestBodies);
+                return BadRequest(requestBody);
             }
 
-            var serviceDiscounts = requestBodies.Select(requestBody => new ServiceDiscount
+            var serviceDiscounts = requestBody.ServiceDiscounts.Select(item => new ServiceDiscount
             {
                 CreateDate = DateTime.Now.ToShamsi(),
                 UpdateDate = DateTime.Now.ToShamsi(),
-                DiscountId = requestBody.DiscountID,
-                AdminId = requestBody.AdminID,
-                ServiceManagementId = requestBody.ServiceID,
-                WorkerId = requestBody.WorkerID,
-                Description = requestBody.Description
+                DiscountId = item.DiscountID,
+                AdminId = item.AdminID,
+                ServiceManagementId = item.ServiceID,
+                WorkerId = item.WorkerID,
+                Description = item.Description
             }).ToList();
 
             var result = await _ServiceDiscountRep.AddServiceDiscountsAsync(serviceDiscounts);
@@ -133,19 +132,19 @@ namespace NobatPlusAPI.Controllers
 
 
         [HttpPut("EditServiceDiscounts_Base")]
-        public async Task<ActionResult<BitResultObject>> EditServiceDiscounts_Base(List<AddEditServiceDiscountRequestBody> requestBodies)
+        public async Task<ActionResult<BitResultObject>> EditServiceDiscounts_Base(AddEditServiceDiscountRequestBodyList requestBody)
         {
             if (!ModelState.IsValid)
             {
-                return BadRequest(requestBodies);
+                return BadRequest(requestBody);
             }
 
             var result = new BitResultObject();
             var serviceDiscounts = new List<ServiceDiscount>();
 
-            foreach (var requestBody in requestBodies)
+            foreach (var item in requestBody.ServiceDiscounts)
             {
-                var theRow = await _ServiceDiscountRep.GetServiceDiscountByIdAsync(requestBody.ID);
+                var theRow = await _ServiceDiscountRep.GetServiceDiscountByIdAsync(item.ID);
                 if (!theRow.Status)
                 {
                     result.Status = theRow.Status;
@@ -157,12 +156,12 @@ namespace NobatPlusAPI.Controllers
                 {
                     CreateDate = theRow.Result.CreateDate,
                     UpdateDate = DateTime.Now.ToShamsi(),
-                    ID = requestBody.ID,
-                    DiscountId = requestBody.DiscountID,
-                    AdminId = requestBody.AdminID,
-                    ServiceManagementId = requestBody.ServiceID,
-                    WorkerId = requestBody.WorkerID,
-                    Description = requestBody.Description
+                    ID = item.ID,
+                    DiscountId = item.DiscountID,
+                    AdminId = item.AdminID,
+                    ServiceManagementId = item.ServiceID,
+                    WorkerId = item.WorkerID,
+                    Description = item.Description
                 };
 
                 serviceDiscounts.Add(serviceDiscount);
@@ -191,14 +190,14 @@ namespace NobatPlusAPI.Controllers
         }
 
         [HttpDelete("DeleteServiceDiscounts_Base")]
-        public async Task<ActionResult<BitResultObject>> DeleteServiceDiscounts_Base(List<long> ids)
+        public async Task<ActionResult<BitResultObject>> DeleteServiceDiscounts_Base(GetIdListRequestBody requestBody)
         {
             if (!ModelState.IsValid)
             {
-                return BadRequest(ids);
+                return BadRequest(requestBody);
             }
 
-            var result = await _ServiceDiscountRep.RemoveServiceDiscountsAsync(ids);
+            var result = await _ServiceDiscountRep.RemoveServiceDiscountsAsync(requestBody.IdList);
             if (result.Status)
             {
                 #region AddLog
