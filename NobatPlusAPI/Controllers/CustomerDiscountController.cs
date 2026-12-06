@@ -51,7 +51,9 @@ namespace NobatPlusAPI.Controllers
             {
                 return BadRequest(requestBody);
             }
-            if (User.GetCurrentRoleId() != (long)DbTools.BaseRole.Admin)
+            var currentRoleId = User.GetCurrentRoleId();
+            bool validWorker = ((currentRoleId == (long)DbTools.BaseRole.WorkShop || currentRoleId == (long)DbTools.BaseRole.Worker) && requestBody.WorkerId == User.GetCurrentProfileId());
+            if (currentRoleId!= (long)DbTools.BaseRole.Admin && !validWorker)
             {
                 var customerId = await GetCurrentCustomerIdAsync();
                 if (customerId <= 0) return Forbid();
