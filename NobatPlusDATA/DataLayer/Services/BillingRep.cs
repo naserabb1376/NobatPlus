@@ -458,6 +458,8 @@ public class BillingRep : IBillingRep
         if (consumedMembers > plan.MaxMemberCount)
             throw new InvalidOperationException("The selected plan capacity is lower than the current eligible member count.");
         var payment = NewPayment(plan.Price, PaymentPurposes.Subscription, worker.PersonID);
+        payment.Description = $"خرید اشتراک {plan.Name} ({plan.DurationMonths} ماهه)";
+        payment.UpdateDate = payment.CreateDate;
         _context.Payments.Add(payment);
         await _context.SaveChangesAsync();
         _context.BusinessSubscriptions.Add(new BusinessSubscription
