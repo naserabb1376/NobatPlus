@@ -22,7 +22,10 @@ namespace NobatPlusAPI.Models.Payment
         public string PaymentStatus { get; set; } = "";
 
         [Display(Name = "مرحله پرداخت")]
-        public int PaymentLevel { get; set; } = 0;
+        [Range(0, 6)]
+        public int? PaymentLevel { get; set; }
+        [Range(0, 6)]
+        public int? PaymentStatusLevel { get; set; }
 
         [Display(Name = "از تاریخ")]
         public DateTime? FromDate { get; set; }

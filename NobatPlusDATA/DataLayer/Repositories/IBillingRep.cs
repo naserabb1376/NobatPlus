@@ -20,11 +20,11 @@ public interface IBillingRep
     Task<BitResultObject> ConfirmGatewayPaymentAsync(long historyId, string transactionCode, string trackingNumber, string? token, string? message);
     Task<BitResultObject> ProcessBillingAsync();
     Task AcquireLockAsync();
-    Task<BitResultObject> CreateGatewayAttemptAsync(long paymentId, string gatewayName, long personId, bool isAdmin);
+    Task<BitResultObject> CreateGatewayAttemptAsync(long paymentId, string gatewayName, long personId, bool isAdmin, PaymentProviderScope? provider = null);
     Task<BitResultObject> SaveGatewayAttemptAsync(long historyId, bool success, string? url, string? message);
     Task<BitResultObject> FailGatewayPaymentAsync(long historyId, string? message);
     Task<RowResultObject<PaymentVerificationContext>> GetPaymentVerificationContextAsync(long historyId);
-    Task<bool> CanAccessPaymentAsync(long paymentId, long personId, bool isAdmin);
+    Task<bool> CanAccessPaymentAsync(long paymentId, long personId, bool isAdmin, PaymentProviderScope? provider = null, bool allowPartial = false);
     Task<ListResultObject<BillingReconciliationIssue>> GetReconciliationReportAsync(bool isAdmin);
     Task<BitResultObject> RequestRefundAsync(long billingPaymentId, decimal amount, Guid requestId, string reason, long personId, bool isAdmin);
     Task<BitResultObject> ResolveRefundAsync(long refundId, bool confirm, string? reference, string reason, long personId, bool isAdmin);

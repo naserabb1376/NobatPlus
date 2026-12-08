@@ -5,6 +5,7 @@ using NobatPlusDATA.Domain;
 using NobatPlusDATA.ResultObjects;
 using NobatPlusDATA.Tools;
 using System;
+using System.Data;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection.Metadata;
@@ -17,16 +18,25 @@ namespace NobatPlusDATA.DataLayer.Services
     {
 
         private NobatPlusContext _context;
-        public PaymentRep(NobatPlusContext context)
+        private readonly IBillingRep _billingRep;
+        public PaymentRep(NobatPlusContext context, IBillingRep billingRep)
         {
             _context = context;
+            _billingRep = billingRep;
         }
 
-        public async Task<BitResultObject> AddPaymentAsync(Payment Payment)
+        public async Task<BitResultObject> AddPaymentAsync(Payment Payment, PaymentProviderScope? provider = null)
         {
             BitResultObject result = new BitResultObject();
             try
             {
+                await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                await _billingRep.AcquireLockAsync();
+                if (provider != null)
+                {
+                    var customer = await RequireManagedPaymentCustomerAsync(Payment, provider);
+                    Payment.OwnerPersonID = customer.PersonId;
+                }
                 bool isUniquePayment = await IsUniquePayment(Payment);
                 if (!isUniquePayment)
                 {
@@ -34,6 +44,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 }
                 await _context.Payments.AddAsync(Payment);
                 await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
                 result.ID = Payment.ID;
                 _context.Entry(Payment).State = EntityState.Detached;
             }
@@ -46,18 +57,28 @@ namespace NobatPlusDATA.DataLayer.Services
            
         }
 
-        public async Task<BitResultObject> EditPaymentAsync(Payment Payment)
+        public async Task<BitResultObject> EditPaymentAsync(Payment Payment, PaymentProviderScope? provider = null)
         {
             BitResultObject result = new BitResultObject();
             try
             {
+                await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                await _billingRep.AcquireLockAsync();
+                if (provider != null)
+                {
+                    var customer = await RequireManagedPaymentCustomerAsync(Payment, provider);
+                    if (!await _billingRep.CanAccessPaymentAsync(Payment.ID, provider.PersonId, false, provider) ||
+                        !await _context.Payments.AnyAsync(x => x.ID == Payment.ID && x.PaymentBookings.Any() &&
+                            x.PaymentBookings.All(link => link.Booking.CustomerID == customer.CustomerId)))
+                        throw new InvalidOperationException("ویرایش پرداخت برای این نوبت‌ها مجاز نیست");
+                }
                 bool isUniquePayment = await IsUniquePayment(Payment);
                 if (!isUniquePayment)
                 {
                     throw new Exception("یک یا چند رزرو انتخاب‌شده تکراری هستند یا قبلاً در پرداخت دیگری ثبت شده‌اند. لطفاً اطلاعات رزروها را بررسی کنید.");
                 }
                 var original = await _context.Payments.AsNoTracking().SingleAsync(x => x.ID == Payment.ID);
-                if (original.Purpose != PaymentPurposes.Service || original.PayedAmount > 0 ||
+                if (original.Purpose != PaymentPurposes.Service || original.PaymentFinished || original.PayedAmount > 0 ||
                     await _context.PaymentHistories.AnyAsync(x => x.PaymentID == Payment.ID && (x.PaymentStatus || x.GatewayRequestState == "creating" || x.GatewayRequestState == "requested")))
                     throw new InvalidOperationException("پرداخت دارای سابقه مالی یا درخواست درگاه قابل ویرایش نیست");
                 Payment.Purpose = original.Purpose; Payment.OwnerPersonID = original.OwnerPersonID; Payment.CurrencyCode = original.CurrencyCode;
@@ -80,23 +101,21 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 if (Payment.PaymentBookings != null && Payment.PaymentBookings.Any())
                 {
+                    var requestedBookingIds = Payment.PaymentBookings.Select(x => x.BookingID).ToHashSet();
                     var oldBookings = await _context.PaymentBookings
                         .Where(x => x.PaymentID == Payment.ID)
                         .ToListAsync();
 
-                    if (oldBookings.Any())
-                    {
-                        _context.PaymentBookings.RemoveRange(oldBookings);
-                    }
-
-                    foreach (var paymentBooking in Payment.PaymentBookings)
-                    {
-                        paymentBooking.PaymentID = Payment.ID;
-                    }
+                    var existingBookingIds = oldBookings.Select(x => x.BookingID).ToHashSet();
+                    _context.PaymentBookings.RemoveRange(oldBookings.Where(x => !requestedBookingIds.Contains(x.BookingID)));
+                    _context.PaymentBookings.AddRange(requestedBookingIds.Except(existingBookingIds)
+                        .Select(id => new PaymentBooking { PaymentID = Payment.ID, BookingID = id }));
+                    Payment.PaymentBookings.Clear();
                 }
 
                 _context.Payments.Update(Payment);
                 await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
                 result.ID = Payment.ID;
                 _context.Entry(Payment).State = EntityState.Detached;
             }
@@ -128,7 +147,7 @@ namespace NobatPlusDATA.DataLayer.Services
             
         }
 
-        public async Task<ListResultObject<Payment>> GetAllPaymentsAsync(long bookingId = 0, long customerId = 0, int paymentIncludes = 0, int pageIndex = 1, int pageSize = 20, string searchText = "", string sortQuery = "", string paymentStatus = "", int paymentLevel = 0, DateTime? fromDate = null, DateTime? toDate = null, long ownerPersonId = 0)
+        public async Task<ListResultObject<Payment>> GetAllPaymentsAsync(long bookingId = 0, long customerId = 0, int paymentIncludes = 0, int pageIndex = 1, int pageSize = 20, string searchText = "", string sortQuery = "", string paymentStatus = "", DateTime? fromDate = null, DateTime? toDate = null, long ownerPersonId = 0, long providerId = 0, bool includeProviderMembers = false, bool matchEmptyStatus = false)
         {
             ListResultObject<Payment> results = new ListResultObject<Payment>();
             try
@@ -146,7 +165,10 @@ namespace NobatPlusDATA.DataLayer.Services
                 if (ownerPersonId > 0)
                 {
                     query = query.Where(x => x.OwnerPersonID == ownerPersonId ||
-                        (x.OwnerPersonID == null && x.PaymentBookings.Any() && x.PaymentBookings.All(pb => pb.Booking.Customer.PersonID == ownerPersonId)));
+                        (x.OwnerPersonID == null && x.PaymentBookings.Any() && x.PaymentBookings.All(pb => pb.Booking.Customer.PersonID == ownerPersonId)) ||
+                        (providerId > 0 && x.Purpose == PaymentPurposes.Service && x.PaymentBookings.Any(pb =>
+                            pb.Booking.WorkerID == providerId ||
+                            (includeProviderMembers && pb.Booking.Worker.WorkerParentID == providerId))));
                 }
                 else if (customerId > 0)
                 {
@@ -155,7 +177,11 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 if (bookingId > 0)
                 {
-                    query = query.Where(x=> x.PaymentBookings.Any(pb => pb.BookingID == bookingId));
+                    query = query.Where(x => x.PaymentBookings.Any(pb => pb.BookingID == bookingId &&
+                        (providerId <= 0 || x.OwnerPersonID == ownerPersonId ||
+                         (x.OwnerPersonID == null && x.PaymentBookings.All(link => link.Booking.Customer.PersonID == ownerPersonId)) ||
+                         pb.Booking.WorkerID == providerId ||
+                         (includeProviderMembers && pb.Booking.Worker.WorkerParentID == providerId))));
                 }
                 if(paymentIncludes == 0)
                 {
@@ -169,14 +195,13 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 }
 
-                if (!string.IsNullOrWhiteSpace(paymentStatus))
+                if (matchEmptyStatus)
+                {
+                    query = query.Where(x => x.PaymentStatus == null || x.PaymentStatus.Trim() == "" || x.PaymentStatus.Trim() == "0");
+                }
+                else if (!string.IsNullOrWhiteSpace(paymentStatus))
                 {
                     query = query.Where(x => x.PaymentStatus == paymentStatus);
-                }
-
-                if (paymentLevel > 0)
-                {
-                    query = query.Where(x => x.PaymentLevel == paymentLevel);
                 }
 
                 if (fromDate.HasValue)
@@ -190,7 +215,23 @@ namespace NobatPlusDATA.DataLayer.Services
                     query = query.Where(x => x.PaymentDate <= endDate);
                 }
 
-                if (!string.IsNullOrWhiteSpace(searchText))
+                if (!string.IsNullOrWhiteSpace(searchText) && providerId > 0)
+                {
+                    query = query.Where(x => x.PaymentStatus.Contains(searchText) || x.PaymentBookings.Any(pb =>
+                        (x.OwnerPersonID == ownerPersonId ||
+                         (x.OwnerPersonID == null && x.PaymentBookings.All(link => link.Booking.Customer.PersonID == ownerPersonId)) ||
+                         pb.Booking.WorkerID == providerId ||
+                         (includeProviderMembers && pb.Booking.Worker.WorkerParentID == providerId)) &&
+                        (pb.BookingID.ToString().Contains(searchText) ||
+                         pb.Booking.Customer.Person.FirstName.Contains(searchText) ||
+                         pb.Booking.Customer.Person.LastName.Contains(searchText) ||
+                         pb.Booking.Customer.Person.PhoneNumber.Contains(searchText) ||
+                         pb.Booking.Worker.WorkerName.Contains(searchText) ||
+                         pb.Booking.Worker.Person.FirstName.Contains(searchText) ||
+                         pb.Booking.Worker.Person.LastName.Contains(searchText) ||
+                         pb.Booking.Worker.Person.PhoneNumber.Contains(searchText))));
+                }
+                else if (!string.IsNullOrWhiteSpace(searchText))
                 {
                     query = query
                            .Where(x =>
@@ -267,7 +308,8 @@ namespace NobatPlusDATA.DataLayer.Services
             BitResultObject result = new BitResultObject();
             try
             {
-                if (Payment.Purpose != PaymentPurposes.Service || await _context.PaymentHistories.AnyAsync(x => x.PaymentID == Payment.ID))
+                if (Payment.Purpose != PaymentPurposes.Service || Payment.PaymentFinished || Payment.PayedAmount > 0 ||
+                    await _context.PaymentHistories.AnyAsync(x => x.PaymentID == Payment.ID))
                     throw new InvalidOperationException("پرداخت دارای سابقه مالی قابل حذف نیست");
                 _context.Payments.Remove(Payment);
                 await _context.SaveChangesAsync();
@@ -283,13 +325,20 @@ namespace NobatPlusDATA.DataLayer.Services
             
         }
 
-        public async Task<BitResultObject> RemovePaymentAsync(long PaymentId)
+        public async Task<BitResultObject> RemovePaymentAsync(long PaymentId, PaymentProviderScope? provider = null)
         {
             BitResultObject result = new BitResultObject();
             try
             {
-                var Payment = await GetPaymentByIdAsync(PaymentId);
-                result = await RemovePaymentAsync(Payment.Result);
+                await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                await _billingRep.AcquireLockAsync();
+                if (provider != null && !await _billingRep.CanAccessPaymentAsync(PaymentId, provider.PersonId, false, provider))
+                    throw new InvalidOperationException("دسترسی به پرداخت مجاز نیست");
+                var payment = await _context.Payments.SingleOrDefaultAsync(x => x.ID == PaymentId);
+                if (payment == null)
+                    throw new InvalidOperationException("پرداخت یافت نشد");
+                result = await RemovePaymentAsync(payment);
+                if (result.Status) await transaction.CommitAsync();
             }
             catch (Exception ex)
             {
@@ -298,6 +347,31 @@ namespace NobatPlusDATA.DataLayer.Services
             }
             return result;
             
+        }
+
+        public async Task<PaymentBookingCustomer?> GetManagedPaymentCustomerAsync(List<long> bookingIds, PaymentProviderScope provider)
+        {
+            if (bookingIds.Count == 0) return null;
+            var managed = BillingRep.ManagedPaymentWorkers(_context, provider);
+            var bookings = await _context.Bookings.AsNoTracking()
+                .Where(x => bookingIds.Contains(x.ID) && !x.IsCancelled && x.Status != "2" && managed.Contains(x.WorkerID))
+                .Select(x => new { x.CustomerID, x.Customer.PersonID })
+                .ToListAsync();
+            if (bookings.Count != bookingIds.Count || bookings.Any(x => x.CustomerID != bookings[0].CustomerID))
+                return null;
+            return new PaymentBookingCustomer(bookings[0].CustomerID, bookings[0].PersonID);
+        }
+
+        private async Task<PaymentBookingCustomer> RequireManagedPaymentCustomerAsync(Payment payment, PaymentProviderScope provider)
+        {
+            var bookingIds = payment.PaymentBookings.Select(x => x.BookingID).ToList();
+            var customer = await GetManagedPaymentCustomerAsync(bookingIds, provider);
+            var managed = await BillingRep.ManagedPaymentWorkers(_context, provider).ToListAsync();
+            if (customer == null || payment.Purpose != PaymentPurposes.Service ||
+                !bookingIds.ToHashSet().SetEquals(payment.PaymentDetails.Select(x => x.BookingID)) ||
+                payment.PaymentDetails.Any(x => !managed.Contains(x.WorkerID)))
+                throw new InvalidOperationException("گزینش نوبت برای این پرداخت مجاز نیست");
+            return customer;
         }
 
         public async Task<RowResultObject<CalcPaymentDTO>> CalculatePaymentAsync(long customerId,long bookingId,long discountId)

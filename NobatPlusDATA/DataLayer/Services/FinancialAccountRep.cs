@@ -9,10 +9,12 @@ namespace NobatPlusDATA.DataLayer.Services
     public class FinancialAccountRep : IFinancialAccountRep
     {
         private readonly NobatPlusContext _context;
+        private readonly IBillingRep _billingRep;
 
-        public FinancialAccountRep(NobatPlusContext context)
+        public FinancialAccountRep(NobatPlusContext context, IBillingRep billingRep)
         {
             _context = context;
+            _billingRep = billingRep;
         }
 
         public async Task<RowResultObject<FinancialAccountReport>> GetFinancialAccountAsync(long workerId, int pageIndex = 1, int pageSize = 20, DateTime? fromDate = null, DateTime? toDate = null, string transactionType = "")
@@ -20,8 +22,15 @@ namespace NobatPlusDATA.DataLayer.Services
             var result = new RowResultObject<FinancialAccountReport>();
             try
             {
-                var account = await GetOrCreateAccountAsync(workerId);
-                await SyncEarningsAsync(account);
+                FinancialAccount account;
+                decimal reviewHold;
+                await using (var transaction = await _context.Database.BeginTransactionAsync())
+                {
+                    await _billingRep.AcquireLockAsync();
+                    account = await GetOrCreateAccountAsync(workerId);
+                    reviewHold = await SyncEarningsAsync(account);
+                    await transaction.CommitAsync();
+                }
 
                 var pendingSettlementAmount = await _context.SettlementRequests
                     .Where(x => x.FinancialAccountID == account.ID && x.Status == "pending")
@@ -112,7 +121,8 @@ namespace NobatPlusDATA.DataLayer.Services
                     AccountType = account.AccountType,
                     Balance = account.Balance,
                     PendingSettlementAmount = pendingSettlementAmount,
-                    AvailableBalance = Math.Max(0, account.Balance - pendingSettlementAmount),
+                    SettlementReviewHoldAmount = reviewHold,
+                    AvailableBalance = Math.Max(0, account.Balance - pendingSettlementAmount - reviewHold),
                     TotalEarned = totalEarned,
                     TotalSettled = totalSettled,
                     FilteredIncome = filteredRows.Where(x => x.TransactionType == "earning").Sum(x => x.Amount)
@@ -172,30 +182,31 @@ namespace NobatPlusDATA.DataLayer.Services
                     return result;
                 }
 
-                var accountReport = await GetFinancialAccountAsync(workerId);
-                if (!accountReport.Status || accountReport.Result == null)
-                {
-                    result.Status = false;
-                    result.ErrorMessage = accountReport.ErrorMessage;
-                    return result;
-                }
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+                await _billingRep.AcquireLockAsync();
+                var account = await GetOrCreateAccountAsync(workerId);
+                var reviewHold = await SyncEarningsAsync(account);
+                var pendingAmount = await _context.SettlementRequests
+                    .Where(x => x.FinancialAccountID == account.ID && x.Status == "pending")
+                    .SumAsync(x => x.Amount);
 
-                if (amount > accountReport.Result.AvailableBalance)
+                if (amount > account.Balance - pendingAmount - reviewHold)
                 {
+                    await transaction.CommitAsync();
                     result.Status = false;
-                    result.ErrorMessage = "موجودی قابل تسویه کافی نیست";
+                    result.ErrorMessage = "مبلغ درخواستی بیشتر از موجودی قابل تسویه شماست\nلطفاً مبلغی کمتر یا مساوی با موجودی قابل تسویه خود وارد کنید.";
                     return result;
                 }
 
                 var now = DateTime.Now.ToShamsi();
                 var request = new SettlementRequest
                 {
-                    FinancialAccountID = accountReport.Result.AccountId,
+                    FinancialAccountID = account.ID,
                     Amount = amount,
                     Status = "pending",
                     RequestDate = now,
-                    Iban = accountReport.Result.Iban,
-                    BankAccountOwnerName = accountReport.Result.BankAccountOwnerName,
+                    Iban = account.Iban,
+                    BankAccountOwnerName = account.BankAccountOwnerName,
                     TrackingCode = "",
                     RejectReason = "",
                     Description = description,
@@ -208,7 +219,7 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 await _context.FinancialTransactions.AddAsync(new FinancialTransaction
                 {
-                    FinancialAccountID = accountReport.Result.AccountId,
+                    FinancialAccountID = account.ID,
                     SettlementRequestID = request.ID,
                     Amount = amount,
                     TransactionType = "settlement_request",
@@ -221,6 +232,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 });
                 await _context.SaveChangesAsync();
 
+                await transaction.CommitAsync();
                 result.ID = request.ID;
             }
             catch (Exception ex)
@@ -320,6 +332,7 @@ namespace NobatPlusDATA.DataLayer.Services
             await using var transaction = await _context.Database.BeginTransactionAsync();
             try
             {
+                await _billingRep.AcquireLockAsync();
                 var request = await _context.SettlementRequests
                     .Include(x => x.FinancialAccount)
                     .FirstOrDefaultAsync(x => x.ID == settlementRequestId);
@@ -346,6 +359,18 @@ namespace NobatPlusDATA.DataLayer.Services
                     return result;
                 }
 
+                if (normalizedStatus == "paid")
+                {
+                    var reviewHold = await SyncEarningsAsync(request.FinancialAccount);
+                    if (request.FinancialAccount.Balance - reviewHold < request.Amount)
+                    {
+                        await transaction.CommitAsync();
+                        result.Status = false;
+                        result.ErrorMessage = "موجودی حساب مالی برای پرداخت این تسویه کافی نیست";
+                        return result;
+                    }
+                }
+
                 var now = DateTime.Now.ToShamsi();
                 request.Status = normalizedStatus;
                 request.TrackingCode = trackingCode ?? "";
@@ -355,13 +380,6 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 if (normalizedStatus == "paid")
                 {
-                    if (request.FinancialAccount.Balance < request.Amount)
-                    {
-                        result.Status = false;
-                        result.ErrorMessage = "موجودی حساب مالی برای پرداخت این تسویه کافی نیست";
-                        return result;
-                    }
-
                     var settlementPaidExists = await _context.FinancialTransactions
                         .AnyAsync(x => x.SettlementRequestID == request.ID && x.TransactionType == "settlement_paid");
 
@@ -432,12 +450,12 @@ namespace NobatPlusDATA.DataLayer.Services
             return account;
         }
 
-        private async Task SyncEarningsAsync(FinancialAccount account)
+        private async Task<decimal> SyncEarningsAsync(FinancialAccount account)
         {
             var accountWorker = await _context.Workers.AsNoTracking().FirstOrDefaultAsync(x => x.ID == account.WorkerID);
             if (accountWorker == null)
             {
-                return;
+                return 0m;
             }
 
             var businessId = accountWorker.WorkerParentID > 0 ? accountWorker.WorkerParentID : accountWorker.ID;
@@ -452,80 +470,111 @@ namespace NobatPlusDATA.DataLayer.Services
                     .Select(x => x.ID).ToListAsync()
                 : new List<long> { account.WorkerID };
 
-            var paidPayments = await _context.Payments
-                .Include(x => x.PaymentDetails).ThenInclude(x => x.Booking)
+            var payments = await _context.Payments
+                .Include(x => x.PaymentDetails)
                 .Include(x => x.PaymentBookings).ThenInclude(x => x.Booking)
                 .AsNoTracking()
-                .Where(x => x.PaymentFinished || x.PayedAmount > 0)
+                .AsSplitQuery()
+                .Where(x => x.Purpose == PaymentPurposes.Service && x.PaymentStatus != "refunded")
                 .Where(x => x.PaymentBookings.Any(pb => workerIds.Contains(pb.Booking.WorkerID) && !pb.Booking.IsCancelled))
                 .ToListAsync();
+            if (payments.Count == 0) return 0m;
 
-            var existingPaymentIds = await _context.FinancialTransactions
-                .AsNoTracking()
-                .Where(x => x.FinancialAccountID == account.ID && x.TransactionType == "earning" && x.PaymentID.HasValue)
-                .Select(x => x.PaymentID!.Value)
-                .ToListAsync();
+            var paymentIds = payments.Select(x => x.ID).ToList();
+            var gatewayReceipts = await _context.PaymentHistories.AsNoTracking()
+                .Where(x => paymentIds.Contains(x.PaymentID) && x.PaymentStatus &&
+                    x.GatewayRequestState == "verified" && x.TransactionCode != null && x.TransactionCode != "")
+                .GroupBy(x => x.PaymentID)
+                .Select(g => new { PaymentId = g.Key, Amount = g.Sum(x => x.Amount) })
+                .ToDictionaryAsync(x => x.PaymentId, x => x.Amount);
+            var walletReceipts = await _context.WalletTransactions.AsNoTracking()
+                .Where(x => x.PaymentID.HasValue && paymentIds.Contains(x.PaymentID.Value) && x.Status == "success" &&
+                    (x.TransactionType == "payment" || x.TransactionType == "refund"))
+                .GroupBy(x => x.PaymentID!.Value)
+                .Select(g => new { PaymentId = g.Key, Amount = g.Sum(x => x.TransactionType == "refund" ? -x.Amount : x.Amount) })
+                .ToDictionaryAsync(x => x.PaymentId, x => x.Amount);
 
-            var existingSet = existingPaymentIds.ToHashSet();
+            var earnings = (await _context.FinancialTransactions.AsNoTracking()
+                .Where(x => x.FinancialAccountID == account.ID && x.TransactionType == "earning" && x.Status == "success" &&
+                    x.PaymentID.HasValue && paymentIds.Contains(x.PaymentID.Value))
+                .ToListAsync()).ToLookup(x => x.PaymentID!.Value);
             var now = DateTime.Now.ToShamsi();
             var newTransactions = new List<FinancialTransaction>();
-            foreach (var payment in paidPayments.Where(x => !existingSet.Contains(x.ID)))
+            var destination = businessSetting?.SettlementDestination ?? "Business";
+            var reviewHold = 0m;
+
+            foreach (var payment in payments)
             {
-                var details = payment.PaymentDetails?
-                    .Where(x => workerIds.Contains(x.WorkerID) && x.Booking != null && !x.Booking.IsCancelled)
-                    .ToList() ?? new List<PaymentDetail>();
-                var fallbackBookingId = payment.PaymentBookings?
-                    .FirstOrDefault(x => workerIds.Contains(x.Booking.WorkerID) && !x.Booking.IsCancelled)?.BookingID;
-                var destination = businessSetting?.SettlementDestination ?? "Business";
-                decimal earning;
-                long? bookingId = details.FirstOrDefault()?.BookingID ?? fallbackBookingId;
+                var history = earnings[payment.ID].ToList();
+                var legacy = history.Where(x => x.Description == "booking earning" || x.Description == "shared booking earning").ToList();
+                var received = gatewayReceipts.GetValueOrDefault(payment.ID) + Math.Max(0, walletReceipts.GetValueOrDefault(payment.ID));
+                // The first service charge includes VAT. RemainAmount is an invoice balance, not proof of receipt.
+                var serviceAmount = Math.Max(0, payment.WorkerAmount);
+                var collectedForService = Math.Clamp(received - Math.Max(0, payment.VatAmount) - Math.Max(0, payment.PlarformAmount), 0, serviceAmount);
+                var collectedFraction = serviceAmount > 0 ? collectedForService / serviceAmount : 0m;
 
-                if (details.Count == 0)
+                void RecordDifference(long? bookingId, decimal target, decimal booked)
                 {
-                    earning = account.AccountType == "workshop" || accountWorker.WorkerParentID == 0
-                        ? payment.WorkerAmount
-                        : destination == "Separate" ? payment.WorkerAmount : 0;
-                }
-                else if (account.AccountType == "workshop")
-                {
-                    earning = destination == "Separate"
-                        ? details.Sum(x => (x.WorkerServiceAmount - x.DiscountAmount) *
-                            (workerSettings.TryGetValue(x.WorkerID, out var setting) ? setting.RevenueSharePercent : 0) / 100m)
-                        : details.Sum(x => x.WorkerServiceAmount - x.DiscountAmount);
-                }
-                else if (accountWorker.WorkerParentID == 0)
-                {
-                    earning = details.Sum(x => x.WorkerServiceAmount - x.DiscountAmount);
-                }
-                else
-                {
-                    earning = destination == "Separate"
-                        ? details.Where(x => x.WorkerID == account.WorkerID)
-                            .Sum(x => (x.WorkerServiceAmount - x.DiscountAmount) *
-                                (1 - (workerSettings.TryGetValue(x.WorkerID, out var setting) ? setting.RevenueSharePercent : 0) / 100m))
-                        : 0;
+                    var delta = decimal.Round(target, 2, MidpointRounding.ToZero) - booked;
+                    if (delta == 0) return;
+                    newTransactions.Add(new FinancialTransaction
+                    {
+                        FinancialAccountID = account.ID,
+                        BookingID = bookingId,
+                        PaymentID = payment.ID,
+                        Amount = delta,
+                        TransactionType = "earning",
+                        Status = "success",
+                        TransactionDate = now,
+                        ReferenceNumber = Guid.NewGuid().ToString("N"),
+                        Description = delta < 0 ? "booking collection adjustment" : "booking collection earning",
+                        CreateDate = now,
+                        UpdateDate = now
+                    });
                 }
 
-                if (earning <= 0) continue;
-                newTransactions.Add(new FinancialTransaction
+                if (legacy.Count > 0)
                 {
-                    FinancialAccountID = account.ID,
-                    BookingID = bookingId,
-                    PaymentID = payment.ID,
-                    Amount = earning,
-                    TransactionType = "earning",
-                    Status = "success",
-                    TransactionDate = payment.PaymentDate == default ? now : payment.PaymentDate,
-                    ReferenceNumber = Guid.NewGuid().ToString("N"),
-                    Description = destination == "Separate" ? "shared booking earning" : "booking earning",
-                    CreateDate = now,
-                    UpdateDate = now
-                });
+                    // The old entry already captures the account's historical share of the whole payment.
+                    // A legacy aggregate spanning a cancelled booking must be reviewed separately.
+                    if (payment.PaymentBookings.Any(x => x.Booking.IsCancelled))
+                    {
+                        var activeBookingIds = payment.PaymentBookings.Where(x => !x.Booking.IsCancelled)
+                            .Select(x => x.BookingID).ToHashSet();
+                        reviewHold += Math.Max(0, history.Where(x => !x.BookingID.HasValue || activeBookingIds.Contains(x.BookingID.Value))
+                            .Sum(x => x.Amount));
+                        continue;
+                    }
+                    var entitlement = legacy.GroupBy(x => x.BookingID).Sum(g => g.Max(x => x.Amount));
+                    RecordDifference(legacy[0].BookingID, entitlement * collectedFraction, history.Sum(x => x.Amount));
+                    continue;
+                }
+
+                foreach (var link in payment.PaymentBookings.Where(x => workerIds.Contains(x.Booking.WorkerID) && !x.Booking.IsCancelled))
+                {
+                    var workerId = link.Booking.WorkerID;
+                    var hasDetails = payment.PaymentDetails.Count > 0;
+                    if (!hasDetails && payment.PaymentBookings.Count != 1) continue;
+
+                    var net = hasDetails
+                        ? payment.PaymentDetails.Where(x => x.BookingID == link.BookingID && x.WorkerID == workerId)
+                            .Sum(x => Math.Max(0, x.WorkerServiceAmount - x.DiscountAmount))
+                        : serviceAmount;
+
+                    var businessShare = workerSettings.TryGetValue(workerId, out var setting)
+                        ? Math.Clamp(setting.RevenueSharePercent, 0m, 100m) / 100m : 0m;
+                    var share = accountWorker.ID == workerId && (accountWorker.IsWorkShop || accountWorker.WorkerParentID == 0) ? 1m
+                        : accountWorker.IsWorkShop ? (destination == "Separate" ? businessShare : 1m)
+                        : destination == "Separate" ? 1m - businessShare : 0m;
+
+                    RecordDifference(link.BookingID, net * share * collectedFraction,
+                        history.Where(x => x.BookingID == link.BookingID).Sum(x => x.Amount));
+                }
             }
 
             if (!newTransactions.Any())
             {
-                return;
+                return reviewHold;
             }
 
             await _context.FinancialTransactions.AddRangeAsync(newTransactions);
@@ -533,6 +582,7 @@ namespace NobatPlusDATA.DataLayer.Services
             account.UpdateDate = now;
             _context.FinancialAccounts.Update(account);
             await _context.SaveChangesAsync();
+            return reviewHold;
         }
     }
 }
