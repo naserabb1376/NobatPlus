@@ -7,6 +7,10 @@ using Domains;
 
 namespace NobatPlusDATA.Domain
 {
+    public sealed record PaymentProviderScope(long PersonId, long WorkerId, bool IncludeMembers);
+
+    public sealed record PaymentBookingCustomer(long CustomerId, long PersonId);
+
     public class Payment : BaseEntity
     {
         public string Purpose { get; set; } = PaymentPurposes.Service;
@@ -26,6 +30,12 @@ namespace NobatPlusDATA.Domain
         public string PaymentStatus { get; set; }
         public bool PaymentFinished { get; set; }
         public int PaymentLevel { get; set; }
+
+        public void SetFinancialStatus(PaymentStatusLevel status)
+        {
+            PaymentStatus = PaymentStatusLevels.ToStatus(status) ?? throw new ArgumentOutOfRangeException(nameof(status));
+            PaymentLevel = (int)status;
+        }
 
         public Discount? Discount { get; set; }
         public ICollection<PaymentBooking> PaymentBookings { get; set; }

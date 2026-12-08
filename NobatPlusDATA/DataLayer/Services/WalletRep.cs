@@ -10,11 +10,15 @@ namespace NobatPlusDATA.DataLayer.Services
     {
         private readonly NobatPlusContext _context;
         private readonly IPaymentRep _paymentRep;
+        private readonly IBillingRep _billingRep;
+        private readonly IBookingRep _bookingRep;
 
-        public WalletRep(NobatPlusContext context, IPaymentRep paymentRep)
+        public WalletRep(NobatPlusContext context, IPaymentRep paymentRep, IBillingRep billingRep, IBookingRep bookingRep)
         {
             _context = context;
             _paymentRep = paymentRep;
+            _billingRep = billingRep;
+            _bookingRep = bookingRep;
         }
 
         public async Task<RowResultObject<WalletReport>> GetWalletAsync(long customerId, int pageIndex = 1, int pageSize = 20)
@@ -169,7 +173,9 @@ namespace NobatPlusDATA.DataLayer.Services
             await using var transaction = await _context.Database.BeginTransactionAsync();
             try
             {
-                var bookingExists = await _context.Bookings.AnyAsync(x => x.ID == bookingId && x.CustomerID == customerId);
+                await _billingRep.AcquireLockAsync();
+                var bookingExists = await _context.Bookings.AnyAsync(x => x.ID == bookingId && x.CustomerID == customerId &&
+                    !x.IsCancelled && x.Status != "2");
                 if (!bookingExists)
                 {
                     result.Status = false;
@@ -208,9 +214,7 @@ namespace NobatPlusDATA.DataLayer.Services
                     RemainAmount = calcPayment.Result.RemainAmount,
                     DiscountedServiceAmount = calcPayment.Result.DiscountedServiceAmount,
                     VatAmount = calcPayment.Result.VatAmount,
-                    PaymentStatus = "wallet",
                     PaymentDate = now,
-                    PaymentLevel = 2,
                     PaymentFinished = calcPayment.Result.RemainAmount <= 0,
                     DiscountID = discountId,
                     Description = description,
@@ -238,6 +242,8 @@ namespace NobatPlusDATA.DataLayer.Services
                     }).ToList()
                 };
 
+                payment.SetFinancialStatus(payment.PaymentFinished ? PaymentStatusLevel.Paid :
+                    payableAmount > 0 ? PaymentStatusLevel.PartiallyPaid : PaymentStatusLevel.Pending);
                 await _context.Payments.AddAsync(payment);
                 await _context.SaveChangesAsync();
 
@@ -247,7 +253,7 @@ namespace NobatPlusDATA.DataLayer.Services
                     CreateDate = now,
                     UpdateDate = now,
                     PaymentID = payment.ID,
-                    PaymentMethod = 2,
+                    PaymentMethod = (int)PaymentMethod.Wallet,
                     PaymentDate = now,
                     Amount = payableAmount,
                     PaymentStatus = true,
@@ -277,6 +283,8 @@ namespace NobatPlusDATA.DataLayer.Services
                 };
                 await _context.WalletTransactions.AddAsync(walletTransaction);
                 await _context.SaveChangesAsync();
+                var bookingStatus = await _bookingRep.UpdatePaymentBookingsStatus(paymentHistory);
+                if (!bookingStatus.Status) throw new InvalidOperationException(bookingStatus.ErrorMessage);
                 await transaction.CommitAsync();
 
                 result.ID = payment.ID;

@@ -20,15 +20,6 @@ namespace NobatPlusAPI.Models.Payment
         [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
         public DateTime? PaymentDate { get; set; }
 
-        [Display(Name = "وضعیت پرداخت")]
-        [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
-        public string PaymentStatus { get; set; }
-
-        [Display(Name = "مرحله پرداخت")]
-        public int PaymentLevel { get; set; } = 0;
-
-        [Display(Name = "وضعیت نهایی شدن پرداخت")]
-        public bool PaymentFinished { get; set; } = false;
         public string? Description { get; set; }
     }
 }

@@ -85,7 +85,7 @@ namespace NobatPlusAPI.Tools
                         {
                             new() { Variable = "workername", Value = row.Worker.WorkerName },
                             new() { Variable = "planname", Value = row.Subscription.PlanNameSnapshot },
-                            new() { Variable = "enddate", Value = row.Subscription.EndsAt!.Value.ToShamsiString().Split(' ')[0] }
+                            new() { Variable = "enddate", Value = SubscriptionCalendar.ToTehranTime(row.Subscription.EndsAt!.Value).ToShamsiString().Split(' ')[0] }
                         });
             }
             catch (Exception ex)

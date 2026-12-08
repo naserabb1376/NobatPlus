@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using NobatPlusDATA.DataLayer.Repositories;
 using NobatPlusDATA.Domain;
 using NobatPlusDATA.ResultObjects;
+using NobatPlusDATA.Tools;
 
 namespace NobatPlusDATA.DataLayer.Services;
 
@@ -13,23 +14,42 @@ public class BillingRep : IBillingRep
     private readonly NobatPlusContext _context;
     public BillingRep(NobatPlusContext context) => _context = context;
 
-    public async Task<bool> CanAccessPaymentAsync(long paymentId, long personId, bool isAdmin)
+    public async Task<bool> CanAccessPaymentAsync(long paymentId, long personId, bool isAdmin, PaymentProviderScope? provider = null, bool allowPartial = false)
     {
         if (isAdmin) return true;
         if (personId <= 0) return false;
-        return await _context.Payments.AnyAsync(p => p.ID == paymentId &&
+        var owned = await _context.Payments.AnyAsync(p => p.ID == paymentId &&
             (p.OwnerPersonID == personId || (p.OwnerPersonID == null && p.PaymentBookings.Any() &&
                 p.PaymentBookings.All(b => b.Booking.Customer.PersonID == personId))));
+        if (owned || provider == null || provider.PersonId != personId) return owned;
+
+        var managed = ManagedPaymentWorkers(_context, provider);
+        var servicePayments = _context.Payments.Where(p => p.ID == paymentId && p.Purpose == PaymentPurposes.Service);
+        return allowPartial
+            ? await servicePayments.AnyAsync(p => p.PaymentBookings.Any(b => managed.Contains(b.Booking.WorkerID)))
+            : await servicePayments.AnyAsync(p => p.PaymentBookings.Any() &&
+                p.PaymentBookings.All(b => managed.Contains(b.Booking.WorkerID)) &&
+                p.PaymentDetails.All(d => managed.Contains(d.WorkerID) && p.PaymentBookings.Any(b => b.BookingID == d.BookingID)));
     }
 
-    public Task<BitResultObject> CreateGatewayAttemptAsync(long paymentId, string gatewayName, long personId, bool isAdmin) => WriteAsync(async () =>
+    internal static IQueryable<long> ManagedPaymentWorkers(NobatPlusContext context, PaymentProviderScope provider) =>
+        from profile in context.Workers
+        where profile.ID == provider.WorkerId && profile.PersonID == provider.PersonId &&
+              profile.IsWorkShop == provider.IncludeMembers
+        from worker in context.Workers
+        where worker.ID == profile.ID || (profile.IsWorkShop && worker.WorkerParentID == profile.ID)
+        select worker.ID;
+
+    public Task<BitResultObject> CreateGatewayAttemptAsync(long paymentId, string gatewayName, long personId, bool isAdmin, PaymentProviderScope? provider = null) => WriteAsync(async () =>
     {
         int reqExpireDuration = 1;
-        if (!await CanAccessPaymentAsync(paymentId, personId, isAdmin)) throw new InvalidOperationException("دسترسی به پرداخت مجاز نیست");
+        if (!await CanAccessPaymentAsync(paymentId, personId, isAdmin, provider)) throw new InvalidOperationException("دسترسی به پرداخت مجاز نیست");
         var payment = await _context.Payments.SingleAsync(x => x.ID == paymentId);
         if (!payment.IsActive || payment.PaymentFinished || payment.PaymentStatus == "refunded") throw new InvalidOperationException("پرداخت قابل انجام نیست");
         if (payment.Purpose == PaymentPurposes.Service)
         {
+            if (await _context.PaymentBookings.AnyAsync(x => x.PaymentID == paymentId && (x.Booking.IsCancelled || x.Booking.Status == "2")))
+                throw new InvalidOperationException("رزرو لغوشده قابل پرداخت نیست");
             // Legacy service creation stored a planned deposit as PayedAmount.
             // Successful history rows are the source of truth when requesting payment.
             payment.PayedAmount = await _context.PaymentHistories.Where(x => x.PaymentID == payment.ID && x.PaymentStatus).SumAsync(x => x.Amount);
@@ -45,7 +65,7 @@ public class BillingRep : IBillingRep
         Money(amount);
         var history = new PaymentHistory
         {
-            PaymentID = payment.ID, Amount = amount, PaymentMethod = payment.PaymentLevel, PaymentStatus = false,
+            PaymentID = payment.ID, Amount = amount, PaymentMethod = (int)PaymentMethod.Gateway, PaymentStatus = false,
             GatewayName = gatewayName, GatewayRequestState = "creating", RequestExpiresAt = DateTime.UtcNow.AddMinutes(reqExpireDuration),
             PaymentDate = DateTime.Now, CreateDate = DateTime.Now, UpdateDate = DateTime.Now
         };
@@ -79,9 +99,13 @@ public class BillingRep : IBillingRep
         history.GatewayMessage = message;
         history.UpdateDate = DateTime.Now;
 
-        payment.PaymentFinished = false;
+        if (payment.PaymentFinished || payment.PaymentStatus == "refunded" ||
+            await _context.PaymentHistories.AnyAsync(x => x.PaymentID == payment.ID && x.ID > history.ID &&
+                (x.PaymentStatus || x.GatewayRequestState == "creating" || x.GatewayRequestState == "requested")))
+            return history.ID;
+
         payment.RemainAmount = Math.Max(0, payment.AllPaymentAmount - payment.PayedAmount);
-        payment.PaymentStatus = payment.PayedAmount > 0 ? "partially_paid" : "failed";
+        payment.SetFinancialStatus(payment.PayedAmount > 0 ? PaymentStatusLevel.PartiallyPaid : PaymentStatusLevel.Failed);
         payment.UpdateDate = DateTime.Now;
 
         await _context.SaveChangesAsync();
@@ -431,7 +455,8 @@ public class BillingRep : IBillingRep
     {
         Purpose = purpose, OwnerPersonID = personId, CurrencyCode = "IRR", AllPaymentAmount = amount,
         DepositAmount = amount, RemainAmount = amount, PlarformAmount = amount,
-        PaymentDate = DateTime.Now, PaymentStatus = "pending", PaymentLevel = 1,
+        PaymentDate = DateTime.Now, PaymentStatus = PaymentStatusLevels.ToStatus(PaymentStatusLevel.Pending)!,
+        PaymentLevel = (int)PaymentStatusLevel.Pending,
         CreateDate = DateTime.Now, PaymentBookings = new List<PaymentBooking>(), PaymentDetails = new List<PaymentDetail>()
     };
 
@@ -704,7 +729,7 @@ public class BillingRep : IBillingRep
         payment.PayedAmount += history.Amount;
         payment.RemainAmount = Math.Max(0, payment.AllPaymentAmount - payment.PayedAmount);
         payment.PaymentFinished = payment.RemainAmount == 0;
-        payment.PaymentStatus = payment.PaymentFinished ? "paid" : "partially_paid";
+        payment.SetFinancialStatus(payment.PaymentFinished ? PaymentStatusLevel.Paid : PaymentStatusLevel.PartiallyPaid);
         payment.UpdateDate = DateTime.Now; payment.PaymentDate = DateTime.Now;
         history.PaymentStatus = true; history.TransactionCode = transactionCode; history.TrackingNumber = trackingNumber;
         history.GatewayRequestState = "verified";
@@ -715,9 +740,12 @@ public class BillingRep : IBillingRep
             var subscription = await _context.BusinessSubscriptions.SingleAsync(x => x.PaymentID == payment.ID);
             var latestEnd = await _context.BusinessSubscriptions.Where(x => x.BusinessID == subscription.BusinessID && x.Status == "active")
                 .MaxAsync(x => x.EndsAt);
-            var start = latestEnd > DateTime.UtcNow ? latestEnd.Value : DateTime.UtcNow;
-            subscription.StartsAt = start; subscription.EndsAt = start.AddMonths(subscription.DurationMonthsSnapshot);
-            subscription.Status = "active"; subscription.UpdateDate = DateTime.UtcNow;
+            var now = DateTime.UtcNow;
+            var start = latestEnd is DateTime previousEnd && previousEnd > now
+                ? DateTime.SpecifyKind(previousEnd, DateTimeKind.Utc) : now;
+            subscription.StartsAt = start;
+            subscription.EndsAt = SubscriptionCalendar.AddMonthsInTehran(start, subscription.DurationMonthsSnapshot);
+            subscription.Status = "active"; subscription.UpdateDate = now;
         }
         else if (payment.Purpose == PaymentPurposes.BillingCredit || payment.Purpose == PaymentPurposes.BillingInvoice)
         {

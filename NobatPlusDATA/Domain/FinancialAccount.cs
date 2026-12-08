@@ -57,6 +57,7 @@ namespace NobatPlusDATA.Domain
         public string AccountType { get; set; } = "";
         public decimal Balance { get; set; }
         public decimal PendingSettlementAmount { get; set; }
+        public decimal SettlementReviewHoldAmount { get; set; }
         public decimal AvailableBalance { get; set; }
         public decimal TotalEarned { get; set; }
         public decimal TotalSettled { get; set; }

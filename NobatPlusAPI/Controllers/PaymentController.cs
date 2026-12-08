@@ -5,12 +5,14 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using NobatPlusAPI.Models;
 using NobatPlusAPI.Models.Authenticate;
 using NobatPlusAPI.Models.Payment;
 using NobatPlusAPI.Models.Public;
 using NobatPlusAPI.Tools;
+using NobatPlusDATA.DataLayer;
 using NobatPlusDATA.DataLayer.Repositories;
 using NobatPlusDATA.DataLayer.Services;
 using NobatPlusDATA.Domain;
@@ -43,8 +45,10 @@ namespace NobatPlusAPI.Controllers
         private readonly IOnlinePayment _onlinePayment;
         private readonly IMapper _mapper;
         private readonly IBillingRep _billingRep;
+        private readonly IWorkerRep _workerRep;
+        private readonly NobatPlusContext _context;
 
-        public PaymentController(IPaymentRep PaymentRep,IPaymentHistoryRep paymentHistoryRep,ICustomerRep customerRep,IWorkerServiceRep workerServiceRep,ILogRep logRep, IOnlinePayment onlinePayment, IMapper mapper, IBillingRep billingRep,ISettingRep settingRep,IBookingRep bookingRep)
+        public PaymentController(IPaymentRep PaymentRep,IPaymentHistoryRep paymentHistoryRep,ICustomerRep customerRep,IWorkerServiceRep workerServiceRep,ILogRep logRep, IOnlinePayment onlinePayment, IMapper mapper, IBillingRep billingRep,ISettingRep settingRep,IBookingRep bookingRep, IWorkerRep workerRep, NobatPlusContext context)
         {
            _PaymentRep = PaymentRep;
             _PaymentHistoryRep = paymentHistoryRep;
@@ -56,6 +60,8 @@ namespace NobatPlusAPI.Controllers
             _billingRep = billingRep;
             _settingRep = settingRep;
             _bookingRep = bookingRep;
+            _workerRep = workerRep;
+            _context = context;
         }
 
         [HttpPost("GetAllPayments")]
@@ -64,6 +70,7 @@ namespace NobatPlusAPI.Controllers
             return await GetAllPaymentsInternal(requestBody);
         }
 
+        [HttpPost("GetPaymentById")]
         [HttpPost("GetPaymentById_Base")]
         public async Task<ActionResult<RowResultObject<PaymentVM>>> GetPaymentById_Base(GetRowRequestBody requestBody)
         {
@@ -77,6 +84,12 @@ namespace NobatPlusAPI.Controllers
             {
                 return BadRequest(requestBody);
             }
+            var userId = User.GetCurrentUserId();
+            var roleId = User.GetCurrentRoleId();
+            var provider = await GetPaymentProviderScopeAsync(userId, roleId);
+            if (!await _billingRep.CanAccessPaymentAsync(requestBody.ID, userId, roleId == (long)BaseRole.Admin, provider, allowPartial: true))
+                return Ok(new BitResultObject { Status = false });
+
             var result = await _PaymentRep.ExistPaymentAsync(requestBody.ID);
             if (string.IsNullOrEmpty(result.ErrorMessage))
             {
@@ -95,21 +108,6 @@ namespace NobatPlusAPI.Controllers
                 return BadRequest(requestBody);
             }
 
-            long customerId;
-            if (User.GetCurrentRoleId() == (long) BaseRole.Admin && requestBody.CustomerID > 0)
-            {
-                customerId = requestBody.CustomerID;
-            }
-            else
-            {
-                var userId = User.GetCurrentUserId();
-                var dbcustomer = await _customerRep.ExistCustomerAsync(userId.ToString(), "personid");
-                if (!dbcustomer.Status)
-                {
-                    return Forbid();
-                }
-                customerId = dbcustomer.ID;
-            }
             var discountId = requestBody.DiscountID ?? 0;
             var bookingIds = NormalizeBookingIds(requestBody);
             if (!bookingIds.Any())
@@ -119,7 +117,13 @@ namespace NobatPlusAPI.Controllers
                 return BadRequest(result);
             }
 
-            var calcPayment = await _PaymentRep.CalculatePaymentAsync(customerId,bookingIds,discountId);
+            var userId = User.GetCurrentUserId();
+            var roleId = User.GetCurrentRoleId();
+            var provider = await GetPaymentProviderScopeAsync(userId, roleId);
+            var (customerId, actingProvider) = await ResolvePaymentCustomerAsync(bookingIds, requestBody.CustomerID, userId, roleId, provider);
+            if (customerId <= 0) return Forbid();
+
+            var calcPayment = await _PaymentRep.CalculatePaymentAsync(customerId, bookingIds, discountId);
 
             if (!calcPayment.Status)
             {
@@ -142,11 +146,9 @@ namespace NobatPlusAPI.Controllers
                 RemainAmount = calcPayment.Result.AllPaymentAmount,
                 DiscountedServiceAmount = calcPayment.Result.DiscountedServiceAmount,
                 VatAmount = calcPayment.Result.VatAmount,
-                PaymentStatus = "pending",
                 PaymentDate = requestBody.PaymentDate ?? DateTime.Now.ToShamsi(),
-                PaymentLevel = requestBody.PaymentLevel,
                 PaymentFinished = false,
-                OwnerPersonID = User.GetCurrentRoleId() == (long) BaseRole.Admin ? null : User.GetCurrentUserId(),
+                OwnerPersonID = roleId == (long)BaseRole.Admin || actingProvider != null ? null : userId,
                 DiscountID = discountId,
                 Description = requestBody.Description,
                 PaymentBookings = bookingIds.Select(bookingId => new PaymentBooking
@@ -173,7 +175,8 @@ namespace NobatPlusAPI.Controllers
                 }).ToList()
             };
 
-            result = await _PaymentRep.AddPaymentAsync(Payment);
+            Payment.SetFinancialStatus(PaymentStatusLevel.Pending);
+            result = await _PaymentRep.AddPaymentAsync(Payment, actingProvider);
 
             if (!result.Status)
             {
@@ -206,35 +209,27 @@ namespace NobatPlusAPI.Controllers
         [HttpPut("EditPayment_Base")]
         public async Task<ActionResult<BitResultObject>> EditPayment_Base(AddEditPaymentRequestBody requestBody)
         {
-            if (!await _billingRep.CanAccessPaymentAsync(requestBody.ID, User.GetCurrentUserId(), User.GetCurrentRoleId() == (long) BaseRole.Admin)) return Forbid();
             var result = new BitResultObject();
             if (!ModelState.IsValid)
             {
                 return BadRequest(requestBody);
             }
+            var userId = User.GetCurrentUserId();
+            var roleId = User.GetCurrentRoleId();
+            var isAdmin = roleId == (long)BaseRole.Admin;
+            var provider = await GetPaymentProviderScopeAsync(userId, roleId);
+            var canAccessAsOwner = await _billingRep.CanAccessPaymentAsync(requestBody.ID, userId, isAdmin);
+            if (!canAccessAsOwner && !await _billingRep.CanAccessPaymentAsync(requestBody.ID, userId, false, provider))
+                return Forbid();
+
             var theRow = await _PaymentRep.GetPaymentByIdAsync(requestBody.ID);
-            if (!theRow.Status)
+            if (!theRow.Status || theRow.Result == null)
             {
-                result.Status = theRow.Status;
-                result.ErrorMessage = theRow.ErrorMessage;
+                result.Status = false;
+                result.ErrorMessage = theRow.Status ? "پرداخت یافت نشد" : theRow.ErrorMessage;
                 return BadRequest(result);
             }
 
-            long customerId;
-            if (User.GetCurrentRoleId() == (long) BaseRole.Admin && requestBody.CustomerID > 0)
-            {
-                customerId = requestBody.CustomerID;
-            }
-            else
-            {
-                var userId = User.GetCurrentUserId();
-                var dbcustomer = await _customerRep.ExistCustomerAsync(userId.ToString(), "personid");
-                if (!dbcustomer.Status)
-                {
-                    return Forbid();
-                }
-                customerId = dbcustomer.ID;
-            }
             var discountId = requestBody.DiscountID ?? 0;
             var bookingIds = NormalizeBookingIds(requestBody);
             if (!bookingIds.Any())
@@ -243,6 +238,9 @@ namespace NobatPlusAPI.Controllers
                 result.ErrorMessage = "حداقل یک رزرو برای پرداخت انتخاب کنید";
                 return BadRequest(result);
             }
+
+            var (customerId, actingProvider) = await ResolvePaymentCustomerAsync(bookingIds, requestBody.CustomerID, userId, roleId, provider);
+            if (customerId <= 0 || (!canAccessAsOwner && actingProvider == null)) return Forbid();
 
             var calcPayment = await _PaymentRep.CalculatePaymentAsync(customerId, bookingIds, discountId);
 
@@ -268,9 +266,7 @@ namespace NobatPlusAPI.Controllers
                 RemainAmount = calcPayment.Result.AllPaymentAmount,
                 DiscountedServiceAmount = calcPayment.Result.DiscountedServiceAmount,
                 VatAmount = calcPayment.Result.VatAmount,
-                PaymentStatus = "pending",
                 PaymentDate = requestBody.PaymentDate ?? DateTime.Now.ToShamsi(),
-                PaymentLevel = requestBody.PaymentLevel,
                 PaymentFinished = false,
                 DiscountID = discountId,
                 Description = requestBody.Description,
@@ -299,7 +295,8 @@ namespace NobatPlusAPI.Controllers
                     }).ToList()
                 }).ToList()
             };
-            result = await _PaymentRep.EditPaymentAsync(Payment);
+            Payment.SetFinancialStatus(PaymentStatusLevel.Pending);
+            result = await _PaymentRep.EditPaymentAsync(Payment, actingProvider);
 
             if (result.Status)
             {
@@ -338,11 +335,16 @@ namespace NobatPlusAPI.Controllers
             try
             {
                 if (!ModelState.IsValid) return BadRequest(requestBody);
+                var userId = User.GetCurrentUserId();
+                var roleId = User.GetCurrentRoleId();
+                var isAdmin = roleId == (long)BaseRole.Admin;
+                var provider = await GetPaymentProviderScopeAsync(userId, roleId);
+                if (!await _billingRep.CanAccessPaymentAsync(requestBody.PaymentID, userId, isAdmin, provider)) return Forbid();
                 var gateway = ToolBox.GetActivePayGateway();
                 if (gateway == null || string.IsNullOrWhiteSpace(gateway.GatewayName))
                     throw new InvalidOperationException("درگاه پرداخت فعال تنظیم نشده است");
                 var attempt = await _billingRep.CreateGatewayAttemptAsync(requestBody.PaymentID, gateway.GatewayName,
-                    User.GetCurrentUserId(), User.GetCurrentRoleId() == (long)BaseRole.Admin);
+                    userId, isAdmin, provider);
                 if (!attempt.Status) return BadRequest(new RowResultObject<RequestPaymentResultBody> { Status = false, ErrorMessage = attempt.ErrorMessage });
                 attemptId = attempt.ID;
                 var historyRow = await _PaymentHistoryRep.GetPaymentHistoryByIdAsync(attemptId);
@@ -401,10 +403,8 @@ namespace NobatPlusAPI.Controllers
                 {
                     if (invoice.Status != PaymentFetchResultStatus.ReadyForVerifying)
                     {
-                        var failed = await _billingRep.FailGatewayPaymentAsync(history.ID, invoice.Message);
+                        var failed = await SaveGatewayOutcomeAsync(history, false, () => _billingRep.FailGatewayPaymentAsync(history.ID, invoice.Message));
                         if (!failed.Status) throw new InvalidOperationException(failed.ErrorMessage);
-                        var bookingStatus = await _bookingRep.UpdatePaymentBookingsStatus(history, false);
-                        if (!bookingStatus.Status) throw new InvalidOperationException(bookingStatus.ErrorMessage);
                         return await BuildPaymentVerificationResponseAsync(history.ID, false, null,
                             invoice.Message ?? "پرداخت قابل تایید نیست", browserCallback);
                     }
@@ -413,18 +413,15 @@ namespace NobatPlusAPI.Controllers
                     message = verified.Message;
                     if (verified.Status != PaymentVerifyResultStatus.Succeed && verified.Status != PaymentVerifyResultStatus.AlreadyVerified)
                     {
-                        var failed = await _billingRep.FailGatewayPaymentAsync(history.ID, message);
+                        var failed = await SaveGatewayOutcomeAsync(history, false, () => _billingRep.FailGatewayPaymentAsync(history.ID, message));
                         if (!failed.Status) throw new InvalidOperationException(failed.ErrorMessage);
-                        var bookingStatus = await _bookingRep.UpdatePaymentBookingsStatus(history, false);
-                        if (!bookingStatus.Status) throw new InvalidOperationException(bookingStatus.ErrorMessage);
                         return await BuildPaymentVerificationResponseAsync(history.ID, false, null,
                             message ?? "پرداخت ناموفق بود", browserCallback);
                     }
                 }
-                var result = await _billingRep.ConfirmGatewayPaymentAsync(history.ID, transactionCode ?? "",
-                    history.ID.ToString(), !string.IsNullOrWhiteSpace(Authority) ? Authority : paymentToken, message);
-
-                result = await _bookingRep.UpdatePaymentBookingsStatus(history);
+                var result = await SaveGatewayOutcomeAsync(history, true, () =>
+                    _billingRep.ConfirmGatewayPaymentAsync(history.ID, transactionCode ?? "",
+                        history.ID.ToString(), !string.IsNullOrWhiteSpace(Authority) ? Authority : paymentToken, message));
 
                 return await BuildPaymentVerificationResponseAsync(history.ID, result.Status, transactionCode,
                     result.Status ? null : result.ErrorMessage, browserCallback);
@@ -450,6 +447,20 @@ namespace NobatPlusAPI.Controllers
 
         #region PaymentTools
 
+        private async Task<BitResultObject> SaveGatewayOutcomeAsync(
+            PaymentHistory history, bool succeeded, Func<Task<BitResultObject>> save)
+        {
+            await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var result = await save();
+            if (!result.Status) return result;
+
+            var bookings = await _bookingRep.UpdatePaymentBookingsStatus(history, succeeded);
+            if (!bookings.Status) return bookings;
+
+            await transaction.CommitAsync();
+            return result;
+        }
+
       
         private static List<long> NormalizeBookingIds(AddEditPaymentRequestBody requestBody)
         {
@@ -470,30 +481,51 @@ namespace NobatPlusAPI.Controllers
 
             var userId = User.GetCurrentUserId();
             var roleId = User.GetCurrentRoleId();
-            long customerId = requestBody.CustomerId ?? 0;
-            if (roleId != 4)
+            var isAdmin = roleId == (long)BaseRole.Admin;
+            if (!isAdmin && userId <= 0) return Forbid();
+            var (providerId, includeMembers) = await GetPaymentReadProviderAsync(userId, roleId);
+
+            var status = requestBody.PaymentStatus ?? "";
+            if (requestBody.PaymentLevel.HasValue && requestBody.PaymentStatusLevel.HasValue &&
+                requestBody.PaymentLevel != requestBody.PaymentStatusLevel)
+                return BadRequest(new BitResultObject { Status = false, ErrorMessage = "فیلترهای عددی وضعیت پرداخت با هم مطابقت ندارند" });
+
+            var statusLevel = requestBody.PaymentLevel ?? requestBody.PaymentStatusLevel;
+            if (statusLevel.HasValue)
             {
-                var dbcustomer = await _customerRep.ExistCustomerAsync(userId.ToString(), "personid");
-                customerId = dbcustomer.Status ? dbcustomer.ID : 0;
+                var numericLevel = (PaymentStatusLevel)statusLevel.Value;
+                var mappedStatus = PaymentStatusLevels.ToStatus(numericLevel);
+                if (mappedStatus == null || (!string.IsNullOrWhiteSpace(status) && PaymentStatusLevels.FromStatus(status) != numericLevel))
+                    return BadRequest(new BitResultObject { Status = false, ErrorMessage = "وضعیت عددی و متنی پرداخت با هم مطابقت ندارند" });
+                status = mappedStatus;
             }
 
             var result = await _PaymentRep.GetAllPaymentsAsync(
                 requestBody.BookingId,
-                customerId,
+                isAdmin ? requestBody.CustomerId ?? 0 : 0,
                 requestBody.PaymentIncludes,
                 requestBody.PageIndex,
                 requestBody.PageSize,
                 requestBody.SearchText,
-                requestBody.SortQuery,
-                requestBody.PaymentStatus ?? "",
-                requestBody.PaymentLevel,
+                providerId > 0 ? FilterProviderPaymentSort(requestBody.SortQuery) : requestBody.SortQuery,
+                status,
                 requestBody.FromDate,
                 requestBody.ToDate,
-                roleId == (long)BaseRole.Admin ? 0 : userId);
+                isAdmin ? 0 : userId,
+                providerId,
+                includeMembers,
+                matchEmptyStatus: statusLevel == (int)PaymentStatusLevel.Empty);
             if (result.Status)
             {
-                var resultVM = _mapper.Map<ListResultObject<PaymentVM>>(result);
-                return Ok(resultVM);
+                if (providerId <= 0) return Ok(_mapper.Map<ListResultObject<PaymentVM>>(result));
+
+                return Ok(new ListResultObject<PaymentVM>
+                {
+                    TotalCount = result.TotalCount,
+                    PageCount = result.PageCount,
+                    Results = result.Results.Select(payment => MapPaymentForRead(payment, userId, providerId, includeMembers))
+                        .OfType<PaymentVM>().ToList()
+                });
             }
             return BadRequest(result);
         }
@@ -508,27 +540,118 @@ namespace NobatPlusAPI.Controllers
             var result = await _PaymentRep.GetPaymentByIdAsync(requestBody.ID);
             if (result.Status)
             {
-                var resultVM = _mapper.Map<RowResultObject<PaymentVM>>(result);
-                if (User.GetCurrentRoleId() != 4)
-                {
-                    if (!await _billingRep.CanAccessPaymentAsync(requestBody.ID, User.GetCurrentUserId(), false))
-                    {
-                        return Forbid();
-                    }
-                }
-                return Ok(resultVM);
+                var roleId = User.GetCurrentRoleId();
+                if (roleId == (long)BaseRole.Admin)
+                    return Ok(_mapper.Map<RowResultObject<PaymentVM>>(result));
+
+                var userId = User.GetCurrentUserId();
+                if (userId <= 0 || result.Result == null) return Forbid();
+                var (providerId, includeMembers) = await GetPaymentReadProviderAsync(userId, roleId);
+                var payment = MapPaymentForRead(result.Result, userId, providerId, includeMembers);
+                return payment == null ? Forbid() : Ok(new RowResultObject<PaymentVM> { Result = payment });
             }
             return BadRequest(result);
         }
 
+        private async Task<(long ProviderId, bool IncludeMembers)> GetPaymentReadProviderAsync(long personId, long roleId)
+        {
+            if (roleId != (long)BaseRole.Worker && roleId != (long)BaseRole.WorkShop)
+                return (0, false);
+
+            var isWorkshop = roleId == (long)BaseRole.WorkShop;
+            var profileType = isWorkshop ? nameof(BaseRole.WorkShop) : nameof(BaseRole.Worker);
+            var activeId = User.GetCurrentProfileId();
+            var profiles = await _workerRep.GetWorkerProfilesByPersonIdAsync(personId);
+            if (!profiles.Status) return (0, false);
+
+            var matching = profiles.Results.Where(x => string.Equals(x.ProfileType, profileType, StringComparison.OrdinalIgnoreCase));
+            var candidates = activeId > 0 ? matching.Where(x => x.ID == activeId).Take(2).ToList() : matching.Take(2).ToList();
+            var profile = candidates.Count == 1 ? candidates[0] : null;
+            return (profile?.ID ?? 0, isWorkshop);
+        }
+
+        private async Task<PaymentProviderScope?> GetPaymentProviderScopeAsync(long personId, long roleId)
+        {
+            if (personId <= 0) return null;
+            var (providerId, includeMembers) = await GetPaymentReadProviderAsync(personId, roleId);
+            return providerId > 0 ? new PaymentProviderScope(personId, providerId, includeMembers) : null;
+        }
+
+        private async Task<(long CustomerId, PaymentProviderScope? Provider)> ResolvePaymentCustomerAsync(
+            List<long> bookingIds, long requestedCustomerId, long userId, long roleId, PaymentProviderScope? provider)
+        {
+            if (roleId == (long)BaseRole.Admin && requestedCustomerId > 0) return (requestedCustomerId, null);
+            if (provider != null)
+            {
+                var managedCustomer = await _PaymentRep.GetManagedPaymentCustomerAsync(bookingIds, provider);
+                if (managedCustomer != null)
+                    return requestedCustomerId <= 0 || requestedCustomerId == managedCustomer.CustomerId
+                        ? (managedCustomer.CustomerId, provider) : (0, null);
+            }
+
+            if (userId <= 0) return (0, null);
+            var customer = await _customerRep.ExistCustomerAsync(userId.ToString(), "personid");
+            return (customer.Status ? customer.ID : 0, null);
+        }
+
+        private PaymentVM? MapPaymentForRead(Payment payment, long personId, long providerId, bool includeMembers)
+        {
+            var bookings = payment.PaymentBookings ?? new List<PaymentBooking>();
+            if (payment.OwnerPersonID == personId ||
+                (payment.OwnerPersonID == null && bookings.Any() && bookings.All(x => x.Booking.Customer.PersonID == personId)))
+                return _mapper.Map<PaymentVM>(payment);
+
+            if (providerId <= 0 || payment.Purpose != PaymentPurposes.Service) return null;
+
+            bool ManagesWorker(long workerId, long parentId) => workerId == providerId || (includeMembers && parentId == providerId);
+            var visibleBookings = bookings.Where(x => ManagesWorker(x.Booking.WorkerID, x.Booking.Worker.WorkerParentID)).ToList();
+            if (visibleBookings.Count == 0) return null;
+
+            var bookingIds = visibleBookings.Select(x => x.BookingID).ToHashSet();
+            var details = payment.PaymentDetails ?? new List<PaymentDetail>();
+            var visibleDetails = details.Where(x => bookingIds.Contains(x.BookingID) && ManagesWorker(x.WorkerID, x.Worker.WorkerParentID)).ToList();
+            if (visibleBookings.Count == bookings.Count && visibleDetails.Count == details.Count)
+                return _mapper.Map<PaymentVM>(payment);
+
+            // These entities are read without tracking. Filter before mapping names and details.
+            payment.PaymentBookings = visibleBookings;
+            payment.PaymentDetails = visibleDetails;
+            var vm = _mapper.Map<PaymentVM>(payment);
+            vm.IsPartialView = true;
+            vm.OwnerPersonID = null;
+            vm.Description = null;
+            vm.TotalServiceAmount = visibleDetails.Sum(x => x.WorkerServiceAmount);
+            vm.DiscountedServiceAmount = visibleDetails.Sum(x => x.WorkerServiceAmount - x.DiscountAmount);
+            vm.AllPaymentAmount = vm.DepositAmount = vm.PayedAmount = vm.RemainAmount = null;
+            vm.PlatformAmount = vm.VatAmount = vm.WorkerAmount = null;
+            return vm;
+        }
+
+        private static string FilterProviderPaymentSort(string? sort)
+        {
+            var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "id", "createDate", "updateDate", "paymentDate", "paymentStatus", "paymentFinished", "paymentLevel"
+            };
+            return string.Join(",", (sort ?? "").Split(',').Select(x => x.Trim()).Where(x =>
+            {
+                var parts = x.Split('-');
+                return parts.Length == 2 && allowed.Contains(parts[0]) &&
+                    (parts[1].Equals("asc", StringComparison.OrdinalIgnoreCase) || parts[1].Equals("desc", StringComparison.OrdinalIgnoreCase));
+            }));
+        }
+
         private async Task<ActionResult<BitResultObject>> DeletePaymentInternal(GetRowRequestBody requestBody)
         {
-            if (!await _billingRep.CanAccessPaymentAsync(requestBody.ID, User.GetCurrentUserId(), User.GetCurrentRoleId() == (long)BaseRole.Admin)) return Forbid();
             if (!ModelState.IsValid)
             {
                 return BadRequest(requestBody);
             }
-            var result = await _PaymentRep.RemovePaymentAsync(requestBody.ID);
+            var userId = User.GetCurrentUserId();
+            var roleId = User.GetCurrentRoleId();
+            var provider = await GetPaymentProviderScopeAsync(userId, roleId);
+            if (!await _billingRep.CanAccessPaymentAsync(requestBody.ID, userId, roleId == (long)BaseRole.Admin, provider)) return Forbid();
+            var result = await _PaymentRep.RemovePaymentAsync(requestBody.ID, provider);
             if (result.Status)
             {
 

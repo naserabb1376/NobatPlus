@@ -249,7 +249,7 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 if (paymentTransaction.Payment != null)
                 {
-                    paymentTransaction.Payment.PaymentStatus = "refunded";
+                    paymentTransaction.Payment.SetFinancialStatus(PaymentStatusLevel.Refunded);
                     paymentTransaction.Payment.UpdateDate = now;
                     _context.Payments.Update(paymentTransaction.Payment);
                 }
@@ -1142,7 +1142,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 .ToList();
 
             if (!sameDayWorkTimes.Any())
-                throw new InvalidOperationException("خدمات دهنده در روز انتخاب شده زمان کاری ندارد.");
+                throw new BookingSlotUnavailableException("خدمات دهنده در روز انتخاب شده زمان کاری ندارد.");
 
             var startTime = start.TimeOfDay;
             var endTime = serviceEnd.TimeOfDay;
@@ -1152,7 +1152,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 x.WorkEndTime >= endTime);
 
             if (!isInsideWorkTime)
-                throw new InvalidOperationException("زمان رزرو خارج از ساعت کاری خدمات دهنده است.");
+                throw new BookingSlotUnavailableException("زمان رزرو خارج از ساعت کاری خدمات دهنده است.");
         }
 
         private async Task EnsureBookingStartMatchesFixedIntervalAsync(
@@ -1183,7 +1183,7 @@ namespace NobatPlusDATA.DataLayer.Services
 
             if (!isAligned)
             {
-                throw new InvalidOperationException(
+                throw new BookingSlotUnavailableException(
                     $"زمان شروع نوبت باید مطابق فاصله {stepMinutes} دقیقه‌ای " +
                     $"({intervalMinutes} دقیقه نوبت و {Math.Max(0, restMinutes)} دقیقه استراحت) باشد.");
             }
@@ -1198,7 +1198,7 @@ namespace NobatPlusDATA.DataLayer.Services
                     x.PacificEndDate > start);
 
             if (hasPacificConflict)
-                throw new InvalidOperationException("خدمات دهنده در زمان انتخاب شده مرخصی دارد.");
+                throw new BookingSlotUnavailableException("خدمات دهنده در زمان انتخاب شده مرخصی دارد.");
         }
 
         public async Task<ListResultObject<BookingDTO>> MarkBookingsForRescheduleByLeaveAsync(
@@ -1411,6 +1411,9 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 else
                 {
+                    await using var transaction = _context.Database.CurrentTransaction == null
+                        ? await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable) : null;
+                    await _billingRep.AcquireLockAsync();
                     // PaymentHistory از درگاه با AsNoTracking خوانده می‌شود؛
                     // بنابراین پرداخت و رزروها را دوباره به‌صورت tracked می‌خوانیم.
                     var trackedHistory = await _context.PaymentHistories
@@ -1426,18 +1429,65 @@ namespace NobatPlusDATA.DataLayer.Services
                         return result;
                     }
 
-                    if (!paymentSucceeded || trackedHistory.Payment.PaymentLevel == 0 || trackedHistory.Payment.PaymentLevel == 4)
+                    var payment = trackedHistory.Payment;
+                    if (payment.Purpose != PaymentPurposes.Service || payment.PaymentStatus == "refunded")
+                        return result;
+
+                    if (!paymentSucceeded && await _context.PaymentHistories.AnyAsync(x => x.PaymentID == payment.ID &&
+                        x.ID > trackedHistory.ID && (x.PaymentStatus || x.GatewayRequestState == "creating" || x.GatewayRequestState == "requested")))
+                        return result;
+
+                    var confirmed = await _context.PaymentHistories
+                        .Where(x => x.PaymentID == payment.ID && x.PaymentStatus)
+                        .SumAsync(x => x.Amount);
+                    var requiredAmount = payment.DepositAmount > 0
+                        ? Math.Min(payment.DepositAmount, payment.AllPaymentAmount) : payment.AllPaymentAmount;
+                    var funded = (trackedHistory.PaymentStatus || confirmed > 0) && confirmed >= requiredAmount;
+
+                    foreach (var item in payment.PaymentBookings ?? new List<PaymentBooking>())
                     {
-                        foreach (var item in trackedHistory.Payment.PaymentBookings ?? new List<PaymentBooking>())
-                            item.Booking.Status = 6.ToString(); // پرداخت نشده
-                    }
-                    else if (trackedHistory.Payment.PaymentLevel == 2 || trackedHistory.Payment.PaymentLevel == 3)
-                    {
-                        foreach (var item in trackedHistory.Payment.PaymentBookings ?? new List<PaymentBooking>())
-                            item.Booking.Status = 1.ToString(); // پرداخت شده
+                        var booking = item.Booking;
+                        if (booking.IsCancelled || (booking.Status != "1" && booking.Status != "6")) continue;
+                        if (!paymentSucceeded)
+                        {
+                            if (!trackedHistory.PaymentStatus && !payment.PaymentFinished && confirmed <= 0 && booking.Status == "1")
+                            {
+                                booking.Status = "6";
+                                booking.UpdateDate = DateTime.Now.ToShamsi();
+                            }
+                            continue;
+                        }
+
+                        if (!trackedHistory.PaymentStatus || !funded || booking.Status != "6" ||
+                            booking.BookingDate <= DateTime.Now.ToShamsi()) continue;
+
+                        if (booking.ScheduleBlockID is long blockId &&
+                            (!await _context.WorkerScheduleBlocks.AnyAsync(x => x.ID == blockId && x.WorkerID == booking.WorkerID &&
+                                 x.IsActive && x.IsBookable && x.StartDateTime == booking.BookingDate) ||
+                             await _context.Bookings.AnyAsync(x => x.ID != booking.ID && x.ScheduleBlockID == blockId &&
+                                 !x.IsCancelled && x.Status != "2" && x.Status != "6")))
+                            continue;
+
+                        var serviceIds = await _context.BookingServices.Where(x => x.BookingID == booking.ID)
+                            .Select(x => x.ServiceManagementID).ToListAsync();
+                        try
+                        {
+                            if (await HasBookingConflictForWorkerOrCustomerAsync(booking.WorkerID, booking.CustomerID, booking.BookingDate,
+                                serviceIds, booking.ID, booking.ScheduleBlockID == null,
+                                booking.ServiceDurationMinutesSnapshot, booking.RestTimeMinutesSnapshot))
+                                continue;
+                        }
+                        catch (BookingSlotUnavailableException) { continue; }
+                        catch (ArgumentException) { continue; }
+
+                        booking.Status = "1";
+                        booking.UpdateDate = DateTime.Now.ToShamsi();
+                        // Subsequent bookings in this payment must see this activation.
+                        await _context.SaveChangesAsync();
                     }
 
                     await _context.SaveChangesAsync();
+                    if (transaction != null) await transaction.CommitAsync();
                 }
             }
             catch (Exception ex)
@@ -1447,5 +1497,7 @@ namespace NobatPlusDATA.DataLayer.Services
             }
             return result;
         }
+
+        private sealed class BookingSlotUnavailableException(string message) : InvalidOperationException(message);
     }
 }

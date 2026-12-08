@@ -6,6 +6,7 @@ using NobatPlusAPI.ViewModels;
 using NobatPlusAPI.ViewModels;
 using NobatPlusDATA.Domain;
 using NobatPlusDATA.ResultObjects;
+using NobatPlusDATA.Tools;
 using NobatPlusDATA.ViewModels;
 
 
@@ -19,7 +20,11 @@ namespace NobatPlusAPI.Tools
         {
             CreateMap<SubscriptionPlan, NobatPlusAPI.ViewModels.Billing.SubscriptionPlanVM>();
             CreateMap<BillingRefund, NobatPlusAPI.ViewModels.Billing.BillingRefundVM>();
-            CreateMap<BusinessSubscription, NobatPlusAPI.ViewModels.Billing.BusinessSubscriptionVM>();
+            CreateMap<BusinessSubscription, NobatPlusAPI.ViewModels.Billing.BusinessSubscriptionVM>()
+                .ForMember(dest => dest.StartsAt, opt => opt.MapFrom(src => SubscriptionCalendar.AsUtc(src.StartsAt)))
+                .ForMember(dest => dest.EndsAt, opt => opt.MapFrom(src => SubscriptionCalendar.AsUtc(src.EndsAt)))
+                .ForMember(dest => dest.CreateDate, opt => opt.MapFrom(src => SubscriptionCalendar.AsUtc(src.CreateDate)))
+                .ForMember(dest => dest.UpdateDate, opt => opt.MapFrom(src => SubscriptionCalendar.AsUtc(src.UpdateDate)));
             CreateMap<BillingAccount, NobatPlusAPI.ViewModels.Billing.BillingAccountVM>();
             CreateMap<BusinessBillingSetting, NobatPlusAPI.ViewModels.Billing.BusinessBillingSettingVM>();
             CreateMap<WorkerBillingSetting, NobatPlusAPI.ViewModels.Billing.WorkerBillingSettingVM>();
@@ -183,6 +188,10 @@ namespace NobatPlusAPI.Tools
             ;
 
             CreateMap<PaymentHistory, PaymentHistoryVM>()
+           .ForMember(dest => dest.PaymentMethod, opt => opt.MapFrom(src =>
+               string.IsNullOrWhiteSpace(src.GatewayName) ? (int)PaymentMethod.Unknown :
+               src.GatewayName.Trim().Equals("Wallet", StringComparison.OrdinalIgnoreCase) ? (int)PaymentMethod.Wallet :
+               (int)PaymentMethod.Gateway))
            .ForMember(dest => dest.Purpose, opt => opt.MapFrom(src => src.Payment.Purpose))
            .ForMember(dest => dest.CurrencyCode, opt => opt.MapFrom(src => src.Payment.CurrencyCode))
          .ForMember(dest => dest.BookingIDs, opt => opt.MapFrom(src => src.Payment.PaymentBookings.Select(x => x.BookingID).ToList()))
