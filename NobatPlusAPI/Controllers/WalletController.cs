@@ -15,7 +15,6 @@ namespace NobatPlusAPI.Controllers
     [Produces("application/json")]
     public class WalletController : ControllerBase
     {
-        private static readonly bool SelfWalletChargeEnabled = false;
         private readonly IWalletRep _walletRep;
         private readonly ICustomerRep _customerRep;
 
@@ -75,7 +74,7 @@ namespace NobatPlusAPI.Controllers
         [HttpPost("ChargeWallet_Base")]
         public async Task<ActionResult<BitResultObject>> ChargeWallet_Base(ChargeWalletRequestBody requestBody)
         {
-            if (!SelfWalletChargeEnabled)
+            if (ToolBox.GetActivePayGateway() == null)
             {
                 return StatusCode(503, new BitResultObject
                 {
@@ -102,7 +101,7 @@ namespace NobatPlusAPI.Controllers
         [HttpPost("ChargeCustomerWallet_Base")]
         public async Task<ActionResult<BitResultObject>> ChargeCustomerWallet_Base(ChargeCustomerWalletRequestBody requestBody)
         {
-            if (User.GetCurrentRoleId() != 4)
+            if (User.GetCurrentRoleId() != (long)BaseRole.Admin)
             {
                 return Forbid();
             }
