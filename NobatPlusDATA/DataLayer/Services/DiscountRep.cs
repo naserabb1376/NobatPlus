@@ -143,152 +143,149 @@ namespace NobatPlusDATA.DataLayer.Services
             return result;
         }
 
-        public async Task<ListResultObject<Discount>> GetAllDiscountsAsync(DiscountType discountType = DiscountType.All, long AdminId = 0, long WorkerId = 0, long CustomerId = 0, long ServiceManagementId = 0, int pageIndex = 1, int pageSize = 20, string searchText = "",string sortQuery ="")
+        public async Task<ListResultObject<Discount>> GetAllDiscountsAsync(
+      DiscountType discountType = DiscountType.All,
+      long AdminId = 0,
+      long WorkerId = 0,
+      long CustomerId = 0,
+      long ServiceManagementId = 0,
+      int pageIndex = 1,
+      int pageSize = 20,
+      string searchText = "",
+      string sortQuery = "")
         {
             ListResultObject<Discount> results = new ListResultObject<Discount>();
+
             try
             {
-                IQueryable<Discount> query;
+                // ایجاد کوئری پایه
+                IQueryable<Discount> query = _context.Discounts
+                    .AsNoTracking();
 
+                // فیلتر بر اساس نوع تخفیف
                 switch (discountType)
                 {
+                    case DiscountType.Admin:
+
+                        query = query.Where(x =>
+                            x.DiscountAssignments.Any(a =>
+                                a.AdminId == AdminId));
+
+                        break;
+
+                    case DiscountType.Customer:
+
+                        query = query.Where(x =>
+                            x.CustomerDiscounts.Any(a =>
+                                a.CustomerId == CustomerId));
+
+                        break;
+
+                    case DiscountType.Worker:
+
+                        query = query.Where(x =>
+                            x.DiscountAssignments.Any(a =>
+                                a.WorkerId == WorkerId));
+
+                        break;
+
+                    case DiscountType.WorkerCustomer:
+
+                        query = query.Where(x =>
+                            x.CustomerDiscounts.Any(a =>
+                                a.WorkerId == WorkerId &&
+                                a.CustomerId == CustomerId));
+
+                        break;
+
+                    case DiscountType.Service:
+
+                        query = query.Where(x =>
+                            x.ServiceDiscounts.Any(a =>
+                                a.ServiceManagementId == ServiceManagementId));
+
+                        break;
+
+                    case DiscountType.AdminService:
+
+                        query = query.Where(x =>
+                            x.ServiceDiscounts.Any(a =>
+                                a.AdminId == AdminId &&
+                                a.ServiceManagementId == ServiceManagementId));
+
+                        break;
+
+                    case DiscountType.WorkerService:
+
+                        query = query.Where(x =>
+                            x.ServiceDiscounts.Any(a =>
+                                a.WorkerId == WorkerId &&
+                                a.ServiceManagementId == ServiceManagementId));
+
+                        break;
+
                     case DiscountType.All:
                     default:
-                        query = _context.Discounts
-                            .Include(x => x.DiscountAssignments)
-                            .Include(x => x.CustomerDiscounts)
-                            .Include(x => x.ServiceDiscounts)
-                            .AsNoTracking()
-                            .Where(x =>
-                                (!string.IsNullOrEmpty(x.DiscountCode) && x.DiscountCode.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.DiscountAmount.ToString()) && x.DiscountAmount.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.Description) && x.Description.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.StartDate.ToString()) && x.StartDate.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.EndDate.ToString()) && x.EndDate.ToString().Contains(searchText)) ||
-                                (x.CreateDate.HasValue && x.CreateDate.Value.ToString().Contains(searchText)) ||
-                                (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
-                            );
-                        break;
-                    case DiscountType.Admin:
-                        query = _context.DiscountAssignments
-                            .AsNoTracking()
-                            .Where(bs => bs.AdminId == AdminId)
-                            .Select(bs => bs.Discount)
-                            .Where(x =>
-                                (!string.IsNullOrEmpty(x.DiscountCode) && x.DiscountCode.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.DiscountAmount.ToString()) && x.DiscountAmount.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.Description) && x.Description.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.StartDate.ToString()) && x.StartDate.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.EndDate.ToString()) && x.EndDate.ToString().Contains(searchText)) ||
-                                (x.CreateDate.HasValue && x.CreateDate.Value.ToString().Contains(searchText)) ||
-                                (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
-                            );
-                        break;
-                    case DiscountType.Customer:
-                        query = _context.CustomerDiscounts
-                            .AsNoTracking()
-                            .Where(bs => bs.CustomerId == CustomerId)
-                            .Select(bs => bs.Discount)
-                            .Where(x =>
-                                (!string.IsNullOrEmpty(x.DiscountCode) && x.DiscountCode.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.DiscountAmount.ToString()) && x.DiscountAmount.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.Description) && x.Description.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.StartDate.ToString()) && x.StartDate.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.EndDate.ToString()) && x.EndDate.ToString().Contains(searchText)) ||
-                                (x.CreateDate.HasValue && x.CreateDate.Value.ToString().Contains(searchText)) ||
-                                (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
-                            );
-                        break;
-                    case DiscountType.Worker:
-                        query = _context.DiscountAssignments
-                            .AsNoTracking()
-                            .Where(bs => bs.WorkerId == WorkerId)
-                            .Select(bs => bs.Discount)
-                            .Where(x =>
-                                (!string.IsNullOrEmpty(x.DiscountCode) && x.DiscountCode.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.DiscountAmount.ToString()) && x.DiscountAmount.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.Description) && x.Description.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.StartDate.ToString()) && x.StartDate.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.EndDate.ToString()) && x.EndDate.ToString().Contains(searchText)) ||
-                                (x.CreateDate.HasValue && x.CreateDate.Value.ToString().Contains(searchText)) ||
-                                (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
-                            );
-                        break;
-                    case DiscountType.WorkerCustomer:
-                        query = _context.CustomerDiscounts
-                            .AsNoTracking()
-                            .Where(bs => bs.WorkerId == WorkerId && bs.CustomerId == CustomerId)
-                            .Select(bs => bs.Discount)
-                            .Where(x =>
-                                (!string.IsNullOrEmpty(x.DiscountCode) && x.DiscountCode.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.DiscountAmount.ToString()) && x.DiscountAmount.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.Description) && x.Description.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.StartDate.ToString()) && x.StartDate.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.EndDate.ToString()) && x.EndDate.ToString().Contains(searchText)) ||
-                                (x.CreateDate.HasValue && x.CreateDate.Value.ToString().Contains(searchText)) ||
-                                (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
-                            );
-                        break;
-                    case DiscountType.Service:
-                        query = _context.ServiceDiscounts
-                            .AsNoTracking()
-                            .Where(bs => bs.ServiceManagementId == ServiceManagementId)
-                            .Select(bs => bs.Discount)
-                            .Where(x =>
-                                (!string.IsNullOrEmpty(x.DiscountCode) && x.DiscountCode.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.DiscountAmount.ToString()) && x.DiscountAmount.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.Description) && x.Description.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.StartDate.ToString()) && x.StartDate.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.EndDate.ToString()) && x.EndDate.ToString().Contains(searchText)) ||
-                                (x.CreateDate.HasValue && x.CreateDate.Value.ToString().Contains(searchText)) ||
-                                (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
-                            );
-                        break;
-                    case DiscountType.AdminService:
-                        query = _context.ServiceDiscounts
-                            .AsNoTracking()
-                            .Where(bs => bs.AdminId == AdminId && bs.ServiceManagementId == ServiceManagementId)
-                            .Select(bs => bs.Discount)
-                            .Where(x =>
-                                (!string.IsNullOrEmpty(x.DiscountCode) && x.DiscountCode.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.DiscountAmount.ToString()) && x.DiscountAmount.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.Description) && x.Description.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.StartDate.ToString()) && x.StartDate.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.EndDate.ToString()) && x.EndDate.ToString().Contains(searchText)) ||
-                                (x.CreateDate.HasValue && x.CreateDate.Value.ToString().Contains(searchText)) ||
-                                (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
-                            );
-                        break;
-                    case DiscountType.WorkerService:
-                        query = _context.ServiceDiscounts
-                            .AsNoTracking()
-                            .Where(bs => bs.WorkerId == WorkerId && bs.ServiceManagementId == ServiceManagementId)
-                            .Select(bs => bs.Discount)
-                            .Where(x =>
-                                (!string.IsNullOrEmpty(x.DiscountCode) && x.DiscountCode.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.DiscountAmount.ToString()) && x.DiscountAmount.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.Description) && x.Description.Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.StartDate.ToString()) && x.StartDate.ToString().Contains(searchText)) ||
-                                (!string.IsNullOrEmpty(x.EndDate.ToString()) && x.EndDate.ToString().Contains(searchText)) ||
-                                (x.CreateDate.HasValue && x.CreateDate.Value.ToString().Contains(searchText)) ||
-                                (x.UpdateDate.HasValue && x.UpdateDate.Value.ToString().Contains(searchText))
-                            );
+
                         break;
                 }
 
-                results.TotalCount = query.Count();
-                results.PageCount = DbTools.GetPageCount(results.TotalCount, pageSize);
-                results.Results = await query.OrderByDescending(x => x.CreateDate)
-                .SortBy(sortQuery).ToPaging(pageIndex, pageSize)
-                .ToListAsync();
+                // اعمال جستجو در صورت وجود عبارت جستجو
+                if (!string.IsNullOrWhiteSpace(searchText))
+                {
+                    searchText = searchText.Trim();
+
+                    query = query.Where(x =>
+
+                        (!string.IsNullOrEmpty(x.DiscountCode) &&
+                         x.DiscountCode.Contains(searchText)) ||
+
+                        (!string.IsNullOrEmpty(x.DiscountAmount.ToString()) &&
+                         x.DiscountAmount.ToString().Contains(searchText)) ||
+
+                        (!string.IsNullOrEmpty(x.Description) &&
+                         x.Description.Contains(searchText)) ||
+
+                        (!string.IsNullOrEmpty(x.StartDate.ToString()) &&
+                         x.StartDate.ToString().Contains(searchText)) ||
+
+                        (!string.IsNullOrEmpty(x.EndDate.ToString()) &&
+                         x.EndDate.ToString().Contains(searchText)) ||
+
+                        (x.CreateDate.HasValue &&
+                         x.CreateDate.Value.ToString().Contains(searchText)) ||
+
+                        (x.UpdateDate.HasValue &&
+                         x.UpdateDate.Value.ToString().Contains(searchText))
+                    );
+                }
+
+                // محاسبه تعداد کل رکوردها
+                results.TotalCount = await query.CountAsync();
+
+                // محاسبه تعداد صفحات
+                results.PageCount = DbTools.GetPageCount(
+                    results.TotalCount,
+                    pageSize);
+
+                // بارگذاری روابط و دریافت اطلاعات صفحه موردنظر
+                results.Results = await query
+                    .Include(x => x.DiscountAssignments)
+                    .Include(x => x.CustomerDiscounts)
+                    .Include(x => x.ServiceDiscounts)
+                    .OrderByDescending(x => x.CreateDate)
+                    .SortBy(sortQuery)
+                    .ToPaging(pageIndex, pageSize)
+                    .ToListAsync();
             }
             catch (Exception ex)
             {
                 results.Status = false;
-                results.ErrorMessage = $"{ex.Message} - {ex.InnerException?.Message}";
+                results.ErrorMessage =
+                    $"{ex.Message} - {ex.InnerException?.Message}";
             }
+
             return results;
-            
         }
 
         public async Task<RowResultObject<Discount>> GetDiscountByIdAsync(long DiscountId)
