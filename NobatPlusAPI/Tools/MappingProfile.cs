@@ -189,6 +189,7 @@ namespace NobatPlusAPI.Tools
 
             CreateMap<PaymentHistory, PaymentHistoryVM>()
            .ForMember(dest => dest.PaymentMethod, opt => opt.MapFrom(src =>
+               src.GatewayRequestState == PaymentHistory.RecordedInPerson ? src.PaymentMethod :
                string.IsNullOrWhiteSpace(src.GatewayName) ? (int)PaymentMethod.Unknown :
                src.GatewayName.Trim().Equals("Wallet", StringComparison.OrdinalIgnoreCase) ? (int)PaymentMethod.Wallet :
                (int)PaymentMethod.Gateway))

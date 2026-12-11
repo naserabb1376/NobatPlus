@@ -40,6 +40,95 @@ public class BillingRep : IBillingRep
         where worker.ID == profile.ID || (profile.IsWorkShop && worker.WorkerParentID == profile.ID)
         select worker.ID;
 
+    public Task<bool> CanRegisterInPersonPaymentAsync(long paymentId, long personId, bool isAdmin, PaymentProviderScope? provider)
+    {
+        if (personId <= 0) return Task.FromResult(false);
+        var payments = _context.Payments.Where(x => x.ID == paymentId && x.Purpose == PaymentPurposes.Service &&
+            x.PaymentBookings.Any());
+        if (isAdmin) return payments.AnyAsync();
+        if (provider == null || provider.PersonId != personId) return Task.FromResult(false);
+
+        var managed = ManagedPaymentWorkers(_context, provider);
+        return payments.AnyAsync(x => x.PaymentBookings.All(b => managed.Contains(b.Booking.WorkerID)) &&
+            x.PaymentDetails.All(d => managed.Contains(d.WorkerID) && x.PaymentBookings.Any(b => b.BookingID == d.BookingID)));
+    }
+
+    public Task<BitResultObject> RegisterInPersonPaymentAsync(long paymentId, decimal amount,
+        long personId, bool isAdmin, PaymentProviderScope? provider) => WriteAsync(async () =>
+    {
+        if (!await CanRegisterInPersonPaymentAsync(paymentId, personId, isAdmin, provider))
+            throw new InvalidOperationException("ثبت دریافت حضوری برای این پرداخت مجاز نیست");
+        Money(amount);
+        var payment = await _context.Payments.SingleAsync(x => x.ID == paymentId);
+        if (!payment.IsActive || payment.PaymentStatus == "refunded" || payment.CurrencyCode != "IRR" ||
+            await _context.PaymentBookings.AnyAsync(x => x.PaymentID == paymentId && (x.Booking.IsCancelled || x.Booking.Status == "2")))
+            throw new InvalidOperationException("این پرداخت برای ثبت دریافت حضوری معتبر نیست");
+
+        if (await _context.PaymentHistories.AnyAsync(x => x.PaymentID == paymentId && !x.PaymentStatus &&
+            (x.GatewayRequestState == "creating" || x.GatewayRequestState == "requested")))
+            throw new InvalidOperationException("ابتدا نتیجه درخواست درگاه را مشخص کنید؛ انقضای لینک محلی برای ثبت دریافت حضوری کافی نیست");
+
+        var confirmed = await _context.PaymentHistories.Where(x => x.PaymentID == paymentId && x.PaymentStatus).SumAsync(x => x.Amount);
+        if (!payment.TryApplyInPersonReceipt(confirmed, amount))
+            throw new InvalidOperationException("مبلغ دریافت بیشتر از مانده پرداخت است");
+
+        var now = DateTime.Now;
+        var receipt = new PaymentHistory
+        {
+            PaymentID = paymentId,
+            Amount = amount,
+            PaymentMethod = (int)PaymentMethod.InPerson,
+            PaymentStatus = true,
+            GatewayRequestState = PaymentHistory.RecordedInPerson,
+            TrackingNumber = Guid.NewGuid().ToString("N"),
+            PaymentDate = now,
+            CreateDate = now,
+            UpdateDate = now,
+            Description = $"In-person receipt recorded by PersonID {personId}"
+        };
+        _context.PaymentHistories.Add(receipt);
+
+        payment.PaymentDate = now;
+        payment.UpdateDate = now;
+        await _context.SaveChangesAsync();
+        return receipt.ID;
+    });
+
+    public Task<BitResultObject> CreateWalletTopUpAsync(long customerId, long personId, decimal amount, string? description) => WriteAsync(async () =>
+    {
+        Money(amount);
+        if (personId <= 0 || !await _context.Customers.AnyAsync(x => x.ID == customerId && x.PersonID == personId))
+            throw new InvalidOperationException("مشتری برای شارژ کیف پول معتبر نیست");
+
+        var wallet = await WalletRep.GetOrCreateWalletAsync(_context, customerId);
+        if (!wallet.IsActive)
+            throw new InvalidOperationException("کیف پول فعال نیست");
+
+        var now = DateTime.Now;
+        var title = string.IsNullOrWhiteSpace(description) ? "شارژ کیف پول" : description.Trim();
+        var payment = new Payment
+        {
+            OwnerPersonID = personId, Purpose = PaymentPurposes.WalletTopUp, CurrencyCode = "IRR",
+            AllPaymentAmount = amount, RemainAmount = amount, Description = title,
+            IsActive = true, CreateDate = now, UpdateDate = now
+        };
+        payment.SetFinancialStatus(PaymentStatusLevel.Pending);
+        _context.Payments.Add(payment);
+        _context.WalletTransactions.Add(new WalletTransaction
+        {
+            Payment = payment, WalletID = wallet.ID, Amount = amount,
+            TransactionType = "charge", Status = "pending", Description = title,
+            TransactionDate = now, CreateDate = now, UpdateDate = now
+        });
+        await _context.SaveChangesAsync();
+        return payment.ID;
+    });
+
+    private IQueryable<WalletTransaction> PendingWalletTopUp(Payment payment) =>
+        _context.WalletTransactions.Where(x => x.PaymentID == payment.ID && x.BookingID == null &&
+            x.TransactionType == "charge" && x.Status == "pending" && x.Amount == payment.AllPaymentAmount &&
+            x.Wallet.Customer.PersonID == payment.OwnerPersonID);
+
     public Task<BitResultObject> CreateGatewayAttemptAsync(long paymentId, string gatewayName, long personId, bool isAdmin, PaymentProviderScope? provider = null) => WriteAsync(async () =>
     {
         int reqExpireDuration = 1;
@@ -55,6 +144,9 @@ public class BillingRep : IBillingRep
             payment.PayedAmount = await _context.PaymentHistories.Where(x => x.PaymentID == payment.ID && x.PaymentStatus).SumAsync(x => x.Amount);
             payment.RemainAmount = Math.Max(0, payment.AllPaymentAmount - payment.PayedAmount);
         }
+        if (payment.Purpose == PaymentPurposes.WalletTopUp &&
+            (payment.PayedAmount != 0 || await PendingWalletTopUp(payment).CountAsync(x => x.Wallet.IsActive) != 1))
+            throw new InvalidOperationException("درخواست شارژ کیف پول معتبر نیست");
         if (payment.CurrencyCode != "IRR") throw new InvalidOperationException("واحد پول درگاه باید IRR باشد");
         var pending = await _context.PaymentHistories.Where(x => x.PaymentID == paymentId && !x.PaymentStatus
             && (x.GatewayRequestState == "creating" || x.GatewayRequestState == "requested") && x.RequestExpiresAt > DateTime.UtcNow).AnyAsync();
@@ -758,6 +850,21 @@ public class BillingRep : IBillingRep
             await AllocateAsync(billing.BillingAccountID);
             await UpdateInvoicesAsync(billing.BillingAccountID);
 
+        }
+        else if (payment.Purpose == PaymentPurposes.WalletTopUp)
+        {
+            if (!payment.PaymentFinished || history.Amount != payment.AllPaymentAmount)
+                throw new InvalidOperationException("شارژ کیف پول باید به‌طور کامل پرداخت شود");
+            var charge = await PendingWalletTopUp(payment).Include(x => x.Wallet).SingleOrDefaultAsync()
+                ?? throw new InvalidOperationException("درخواست در انتظار شارژ کیف پول یافت نشد");
+
+            var now = DateTime.Now;
+            charge.Wallet.Balance += charge.Amount;
+            charge.Wallet.UpdateDate = now;
+            charge.Status = "success";
+            charge.ReferenceNumber = transactionCode;
+            charge.TransactionDate = now;
+            charge.UpdateDate = now;
         }
         else if (payment.Purpose != PaymentPurposes.Service) throw new InvalidOperationException("نوع پرداخت معتبر نیست");
         return history.ID;

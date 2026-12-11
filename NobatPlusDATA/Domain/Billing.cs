@@ -8,6 +8,7 @@ public static class PaymentPurposes
     public const string Subscription = "subscription";
     public const string BillingCredit = "billing_credit";
     public const string BillingInvoice = "billing_invoice";
+    public const string WalletTopUp = "wallet_top_up";
 }
 
 public class PaymentVerificationContext
