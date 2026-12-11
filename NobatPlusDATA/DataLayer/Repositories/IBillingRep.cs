@@ -5,6 +5,7 @@ namespace NobatPlusDATA.DataLayer.Repositories;
 
 public interface IBillingRep
 {
+    Task<BitResultObject> CreateWalletTopUpAsync(long customerId, long personId, decimal amount, string? description);
     Task<BitResultObject> SavePlanAsync(SubscriptionPlan plan, bool isAdmin);
     Task<BitResultObject> SaveBusinessSettingsAsync(BusinessBillingSetting setting, long personId, bool isAdmin);
     Task<BitResultObject> SaveWorkerSettingsAsync(long businessId, long workerId, string? payer, decimal? revenueSharePercent, long personId, bool isAdmin);
@@ -23,6 +24,9 @@ public interface IBillingRep
     Task<BitResultObject> CreateGatewayAttemptAsync(long paymentId, string gatewayName, long personId, bool isAdmin, PaymentProviderScope? provider = null);
     Task<BitResultObject> SaveGatewayAttemptAsync(long historyId, bool success, string? url, string? message);
     Task<BitResultObject> FailGatewayPaymentAsync(long historyId, string? message);
+    Task<bool> CanRegisterInPersonPaymentAsync(long paymentId, long personId, bool isAdmin, PaymentProviderScope? provider);
+    Task<BitResultObject> RegisterInPersonPaymentAsync(long paymentId, decimal amount,
+        long personId, bool isAdmin, PaymentProviderScope? provider);
     Task<RowResultObject<PaymentVerificationContext>> GetPaymentVerificationContextAsync(long historyId);
     Task<bool> CanAccessPaymentAsync(long paymentId, long personId, bool isAdmin, PaymentProviderScope? provider = null, bool allowPartial = false);
     Task<ListResultObject<BillingReconciliationIssue>> GetReconciliationReportAsync(bool isAdmin);

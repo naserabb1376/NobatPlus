@@ -327,6 +327,29 @@ namespace NobatPlusAPI.Controllers
         }
 
 
+        [HttpPost("RegisterInPersonPayment")]
+        public async Task<ActionResult<BitResultObject>> RegisterInPersonPayment(
+            RegisterInPersonPaymentRequestBody requestBody)
+        {
+            var userId = User.GetCurrentUserId();
+            var roleId = User.GetCurrentRoleId();
+            var isAdmin = roleId == (long)BaseRole.Admin;
+            var provider = await GetPaymentProviderScopeAsync(userId, roleId);
+            if (!await _billingRep.CanRegisterInPersonPaymentAsync(requestBody.ID, userId, isAdmin, provider))
+                return Forbid();
+
+            try
+            {
+                var result = await SavePaymentOutcomeAsync(true, () => _billingRep.RegisterInPersonPaymentAsync(
+                    requestBody.ID, requestBody.Amount, userId, isAdmin, provider));
+                return result.Status ? Ok(result) : BadRequest(result);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new BitResultObject { Status = false, ErrorMessage = ex.Message });
+            }
+        }
+
         [HttpPost("RequestPayment")]
         public async Task<ActionResult<RowResultObject<RequestPaymentResultBody>>> RequestPayment(RequestPaymentRequestBody requestBody)
         {
@@ -403,7 +426,7 @@ namespace NobatPlusAPI.Controllers
                 {
                     if (invoice.Status != PaymentFetchResultStatus.ReadyForVerifying)
                     {
-                        var failed = await SaveGatewayOutcomeAsync(history, false, () => _billingRep.FailGatewayPaymentAsync(history.ID, invoice.Message));
+                        var failed = await SavePaymentOutcomeAsync(false, () => _billingRep.FailGatewayPaymentAsync(history.ID, invoice.Message));
                         if (!failed.Status) throw new InvalidOperationException(failed.ErrorMessage);
                         return await BuildPaymentVerificationResponseAsync(history.ID, false, null,
                             invoice.Message ?? "پرداخت قابل تایید نیست", browserCallback);
@@ -413,13 +436,13 @@ namespace NobatPlusAPI.Controllers
                     message = verified.Message;
                     if (verified.Status != PaymentVerifyResultStatus.Succeed && verified.Status != PaymentVerifyResultStatus.AlreadyVerified)
                     {
-                        var failed = await SaveGatewayOutcomeAsync(history, false, () => _billingRep.FailGatewayPaymentAsync(history.ID, message));
+                        var failed = await SavePaymentOutcomeAsync(false, () => _billingRep.FailGatewayPaymentAsync(history.ID, message));
                         if (!failed.Status) throw new InvalidOperationException(failed.ErrorMessage);
                         return await BuildPaymentVerificationResponseAsync(history.ID, false, null,
                             message ?? "پرداخت ناموفق بود", browserCallback);
                     }
                 }
-                var result = await SaveGatewayOutcomeAsync(history, true, () =>
+                var result = await SavePaymentOutcomeAsync(true, () =>
                     _billingRep.ConfirmGatewayPaymentAsync(history.ID, transactionCode ?? "",
                         history.ID.ToString(), !string.IsNullOrWhiteSpace(Authority) ? Authority : paymentToken, message));
 
@@ -447,14 +470,13 @@ namespace NobatPlusAPI.Controllers
 
         #region PaymentTools
 
-        private async Task<BitResultObject> SaveGatewayOutcomeAsync(
-            PaymentHistory history, bool succeeded, Func<Task<BitResultObject>> save)
+        private async Task<BitResultObject> SavePaymentOutcomeAsync(bool succeeded, Func<Task<BitResultObject>> save)
         {
             await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
             var result = await save();
             if (!result.Status) return result;
 
-            var bookings = await _bookingRep.UpdatePaymentBookingsStatus(history, succeeded);
+            var bookings = await _bookingRep.UpdatePaymentBookingsStatus(new PaymentHistory { ID = result.ID }, succeeded);
             if (!bookings.Status) return bookings;
 
             await transaction.CommitAsync();

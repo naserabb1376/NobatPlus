@@ -247,7 +247,9 @@ namespace NobatPlusDATA.DataLayer.Services
                     Description = "برگشت وجه رزرو لغو شده"
                 });
 
-                if (paymentTransaction.Payment != null)
+                if (paymentTransaction.Payment != null &&
+                    !await _context.PaymentHistories.AnyAsync(x => x.PaymentID == paymentTransaction.Payment.ID &&
+                        x.PaymentStatus && x.GatewayRequestState == PaymentHistory.RecordedInPerson))
                 {
                     paymentTransaction.Payment.SetFinancialStatus(PaymentStatusLevel.Refunded);
                     paymentTransaction.Payment.UpdateDate = now;

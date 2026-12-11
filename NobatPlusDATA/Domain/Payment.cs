@@ -37,6 +37,19 @@ namespace NobatPlusDATA.Domain
             PaymentLevel = (int)status;
         }
 
+        public bool TryApplyInPersonReceipt(decimal confirmedAmount, decimal receiptAmount)
+        {
+            if (PaymentFinished || receiptAmount <= 0 || confirmedAmount < 0 ||
+                receiptAmount > AllPaymentAmount - confirmedAmount)
+                return false;
+
+            PayedAmount = confirmedAmount + receiptAmount;
+            RemainAmount = AllPaymentAmount - PayedAmount;
+            PaymentFinished = RemainAmount == 0;
+            SetFinancialStatus(PaymentFinished ? PaymentStatusLevel.Paid : PaymentStatusLevel.PartiallyPaid);
+            return true;
+        }
+
         public Discount? Discount { get; set; }
         public ICollection<PaymentBooking> PaymentBookings { get; set; }
         public ICollection<PaymentDetail> PaymentDetails { get; set; }

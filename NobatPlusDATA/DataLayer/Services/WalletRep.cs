@@ -26,7 +26,14 @@ namespace NobatPlusDATA.DataLayer.Services
             var result = new RowResultObject<WalletReport>();
             try
             {
-                var wallet = await GetOrCreateWalletAsync(customerId);
+                var wallet = await _context.Wallets.AsNoTracking().SingleOrDefaultAsync(x => x.CustomerID == customerId);
+                if (wallet == null)
+                {
+                    await using var transaction = await _context.Database.BeginTransactionAsync();
+                    await _billingRep.AcquireLockAsync();
+                    wallet = await GetOrCreateWalletAsync(_context, customerId);
+                    await transaction.CommitAsync();
+                }
                 var transactions = await _context.WalletTransactions
                     .AsNoTracking()
                     .Where(x => x.WalletID == wallet.ID)
@@ -136,7 +143,9 @@ namespace NobatPlusDATA.DataLayer.Services
                     return result;
                 }
 
-                var wallet = await GetOrCreateWalletAsync(customerId);
+                await using var dbTransaction = await _context.Database.BeginTransactionAsync();
+                await _billingRep.AcquireLockAsync();
+                var wallet = await GetOrCreateWalletAsync(_context, customerId);
                 wallet.Balance += amount;
                 wallet.UpdateDate = DateTime.Now.ToShamsi();
 
@@ -156,6 +165,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 _context.Wallets.Update(wallet);
                 await _context.WalletTransactions.AddAsync(transaction);
                 await _context.SaveChangesAsync();
+                await dbTransaction.CommitAsync();
                 result.ID = transaction.ID;
             }
             catch (Exception ex)
@@ -192,7 +202,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 }
 
                 var payableAmount = calcPayment.Result.PayedAmount;
-                var wallet = await GetOrCreateWalletAsync(customerId);
+                var wallet = await GetOrCreateWalletAsync(_context, customerId);
                 if (wallet.Balance < payableAmount)
                 {
                     result.Status = false;
@@ -299,9 +309,9 @@ namespace NobatPlusDATA.DataLayer.Services
             return result;
         }
 
-        private async Task<Wallet> GetOrCreateWalletAsync(long customerId)
+        internal static async Task<Wallet> GetOrCreateWalletAsync(NobatPlusContext context, long customerId)
         {
-            var wallet = await _context.Wallets.FirstOrDefaultAsync(x => x.CustomerID == customerId);
+            var wallet = await context.Wallets.FirstOrDefaultAsync(x => x.CustomerID == customerId);
             if (wallet != null)
             {
                 return wallet;
@@ -315,8 +325,8 @@ namespace NobatPlusDATA.DataLayer.Services
                 CreateDate = DateTime.Now.ToShamsi(),
                 UpdateDate = DateTime.Now.ToShamsi()
             };
-            await _context.Wallets.AddAsync(wallet);
-            await _context.SaveChangesAsync();
+            await context.Wallets.AddAsync(wallet);
+            await context.SaveChangesAsync();
             return wallet;
         }
     }

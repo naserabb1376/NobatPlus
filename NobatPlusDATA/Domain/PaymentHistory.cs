@@ -9,6 +9,8 @@ namespace NobatPlusDATA.Domain
 {
     public class PaymentHistory : BaseEntity
     {
+        public const string RecordedInPerson = "recorded_in_person";
+
         public long PaymentID { get; set; }
         public string GatewayRequestState { get; set; } = "legacy";
         public DateTime? RequestExpiresAt { get; set; }

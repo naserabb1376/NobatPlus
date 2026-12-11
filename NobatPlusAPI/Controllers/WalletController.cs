@@ -17,11 +17,13 @@ namespace NobatPlusAPI.Controllers
     {
         private readonly IWalletRep _walletRep;
         private readonly ICustomerRep _customerRep;
+        private readonly IBillingRep _billingRep;
 
-        public WalletController(IWalletRep walletRep, ICustomerRep customerRep)
+        public WalletController(IWalletRep walletRep, ICustomerRep customerRep, IBillingRep billingRep)
         {
             _walletRep = walletRep;
             _customerRep = customerRep;
+            _billingRep = billingRep;
         }
 
         [HttpPost("GetMyWallet_Base")]
@@ -79,7 +81,7 @@ namespace NobatPlusAPI.Controllers
                 return StatusCode(503, new BitResultObject
                 {
                     Status = false,
-                    ErrorMessage = "شارژ مستقیم کیف پول تا زمان اتصال درگاه پرداخت فعال نیست"
+                    ErrorMessage = "درگاه پرداخت شارژ کیف پول در دسترس نیست"
                 });
             }
 
@@ -94,7 +96,8 @@ namespace NobatPlusAPI.Controllers
                 return BadRequest(new BitResultObject { Status = false, ErrorMessage = "مشتری یافت نشد" });
             }
 
-            var result = await _walletRep.ChargeWalletAsync(customer.ID, requestBody.Amount, requestBody.Description ?? "شارژ کیف پول");
+            var result = await _billingRep.CreateWalletTopUpAsync(customer.ID, User.GetCurrentUserId(),
+                requestBody.Amount, requestBody.Description);
             return result.Status ? Ok(result) : BadRequest(result);
         }
 
