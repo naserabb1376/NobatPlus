@@ -9,7 +9,7 @@ namespace NobatPlusDATA.ViewModels
         public long WorkerID { get; set; }
         public string CustomerName { get; set; }
         public string WorkerName { get; set; }
-        public string PaymentStatus { get; set; }
+        public string? PaymentStatus { get; set; }
         public decimal AllPaymentAmount { get; set; }
     }
 

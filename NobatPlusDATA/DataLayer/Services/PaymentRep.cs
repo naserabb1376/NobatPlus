@@ -147,7 +147,7 @@ namespace NobatPlusDATA.DataLayer.Services
             
         }
 
-        public async Task<ListResultObject<Payment>> GetAllPaymentsAsync(long bookingId = 0, long customerId = 0, int paymentIncludes = 0, int pageIndex = 1, int pageSize = 20, string searchText = "", string sortQuery = "", string paymentStatus = "", DateTime? fromDate = null, DateTime? toDate = null, long ownerPersonId = 0, long providerId = 0, bool includeProviderMembers = false, bool matchEmptyStatus = false)
+        public async Task<ListResultObject<Payment>> GetAllPaymentsAsync(long bookingId = 0, long customerId = 0, int paymentIncludes = 0, int pageIndex = 1, int pageSize = 20, string searchText = "", string sortQuery = "", PaymentStatusLevel? statusLevel = null, DateTime? fromDate = null, DateTime? toDate = null, long ownerPersonId = 0, long providerId = 0, bool includeProviderMembers = false)
         {
             ListResultObject<Payment> results = new ListResultObject<Payment>();
             try
@@ -195,14 +195,8 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 }
 
-                if (matchEmptyStatus)
-                {
-                    query = query.Where(x => x.PaymentStatus == null || x.PaymentStatus.Trim() == "" || x.PaymentStatus.Trim() == "0");
-                }
-                else if (!string.IsNullOrWhiteSpace(paymentStatus))
-                {
-                    query = query.Where(x => x.PaymentStatus == paymentStatus);
-                }
+                if (statusLevel.HasValue)
+                    query = query.Where(PaymentStatusLevels.Filter(statusLevel.Value));
 
                 if (fromDate.HasValue)
                 {

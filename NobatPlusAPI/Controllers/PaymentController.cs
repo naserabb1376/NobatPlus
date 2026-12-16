@@ -507,36 +507,36 @@ namespace NobatPlusAPI.Controllers
             if (!isAdmin && userId <= 0) return Forbid();
             var (providerId, includeMembers) = await GetPaymentReadProviderAsync(userId, roleId);
 
-            var status = requestBody.PaymentStatus ?? "";
             if (requestBody.PaymentLevel.HasValue && requestBody.PaymentStatusLevel.HasValue &&
                 requestBody.PaymentLevel != requestBody.PaymentStatusLevel)
                 return BadRequest(new BitResultObject { Status = false, ErrorMessage = "فیلترهای عددی وضعیت پرداخت با هم مطابقت ندارند" });
 
-            var statusLevel = requestBody.PaymentLevel ?? requestBody.PaymentStatusLevel;
-            if (statusLevel.HasValue)
+            var numericLevel = requestBody.PaymentLevel ?? requestBody.PaymentStatusLevel;
+            PaymentStatusLevel? statusLevel = numericLevel.HasValue ? (PaymentStatusLevel)numericLevel.Value : null;
+            if (!string.IsNullOrWhiteSpace(requestBody.PaymentStatus))
             {
-                var numericLevel = (PaymentStatusLevel)statusLevel.Value;
-                var mappedStatus = PaymentStatusLevels.ToStatus(numericLevel);
-                if (mappedStatus == null || (!string.IsNullOrWhiteSpace(status) && PaymentStatusLevels.FromStatus(status) != numericLevel))
+                var textLevel = PaymentStatusLevels.FromStatus(requestBody.PaymentStatus);
+                if (textLevel == PaymentStatusLevel.Unknown)
+                    return BadRequest(new BitResultObject { Status = false, ErrorMessage = "وضعیت متنی پرداخت معتبر نیست" });
+                if (statusLevel.HasValue && statusLevel.Value != textLevel)
                     return BadRequest(new BitResultObject { Status = false, ErrorMessage = "وضعیت عددی و متنی پرداخت با هم مطابقت ندارند" });
-                status = mappedStatus;
+                statusLevel = textLevel;
             }
 
             var result = await _PaymentRep.GetAllPaymentsAsync(
                 requestBody.BookingId,
                 isAdmin ? requestBody.CustomerId ?? 0 : 0,
-                requestBody.PaymentIncludes,
+                requestBody.PaymentIncludes ?? (statusLevel.HasValue ? -1 : 0),
                 requestBody.PageIndex,
                 requestBody.PageSize,
                 requestBody.SearchText,
                 providerId > 0 ? FilterProviderPaymentSort(requestBody.SortQuery) : requestBody.SortQuery,
-                status,
+                statusLevel,
                 requestBody.FromDate,
                 requestBody.ToDate,
                 isAdmin ? 0 : userId,
                 providerId,
-                includeMembers,
-                matchEmptyStatus: statusLevel == (int)PaymentStatusLevel.Empty);
+                includeMembers);
             if (result.Status)
             {
                 if (providerId <= 0) return Ok(_mapper.Map<ListResultObject<PaymentVM>>(result));

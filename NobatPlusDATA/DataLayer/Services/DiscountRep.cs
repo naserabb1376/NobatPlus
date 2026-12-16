@@ -125,7 +125,8 @@ namespace NobatPlusDATA.DataLayer.Services
                         }
                     case "validatecode":
                         {
-                            var theDiscount = await _context.Discounts.AsNoTracking().FirstOrDefaultAsync(x => x.DiscountCode.ToLower() == keyValue.ToLower() && x.StartDate <= DateTime.Now.ToShamsi() && x.EndDate >= DateTime.Now.ToShamsi()) ?? new Discount();
+                            var currentDate = DateTime.Now.ToShamsi();
+                            var theDiscount = await _context.Discounts.AsNoTracking().FirstOrDefaultAsync(x => x.DiscountCode.ToLower() == keyValue.ToLower() && x.StartDate <= currentDate && x.EndDate >= currentDate) ?? new Discount();
                             discountId = theDiscount.ID;
                             break;
                         }

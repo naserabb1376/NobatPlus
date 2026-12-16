@@ -25,6 +25,26 @@ namespace NobatPlusDATA.Domain
         public string? GatewayMessage { get; set; }
         public string? PaymentToken { get; set; }
 
+        public PaymentMethod GetDisplayPaymentMethod()
+        {
+            if (GatewayRequestState == RecordedInPerson)
+                return Domain.PaymentMethod.OnSite;
+
+            var gateway = GatewayName?.Trim();
+            if (!string.IsNullOrEmpty(gateway))
+                return gateway.Equals("Wallet", StringComparison.OrdinalIgnoreCase)
+                    ? Domain.PaymentMethod.Wallet : Domain.PaymentMethod.Gateway;
+
+            return PaymentMethod switch
+            {
+                (int)Domain.PaymentMethod.Gateway => Domain.PaymentMethod.Gateway,
+                (int)Domain.PaymentMethod.Wallet => Domain.PaymentMethod.Wallet,
+                // Legacy records used separate codes for cash, terminal and unspecified in-person.
+                3 or 4 or 5 => Domain.PaymentMethod.OnSite,
+                _ => Domain.PaymentMethod.Unknown
+            };
+        }
+
         public Payment Payment { get; set; }
     }
 }
