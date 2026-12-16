@@ -96,7 +96,7 @@ namespace NobatPlusAPI.Tools
           .ForMember(dest => dest.WorkerID, opt => opt.MapFrom(src => src.Booking.WorkerID))
           .ForMember(dest => dest.CustomerName, opt => opt.MapFrom(src => src.Booking.Customer.Person.FirstName + " " + src.Booking.Customer.Person.LastName))
           .ForMember(dest => dest.WorkerName, opt => opt.MapFrom(src => src.Booking.Worker.Person.FirstName + " " + src.Booking.Worker.Person.LastName))
-          .ForMember(dest => dest.PaymentStatus, opt => opt.MapFrom(src => src.Payment.PaymentStatus))
+          .ForMember(dest => dest.PaymentStatus, opt => opt.MapFrom(src => PaymentStatusLevels.ForRead(src.Payment)))
           .ForMember(dest => dest.AllPaymentAmount, opt => opt.MapFrom(src => src.Payment.AllPaymentAmount))
           ;
 
@@ -134,6 +134,7 @@ namespace NobatPlusAPI.Tools
           ;
 
             CreateMap<Payment, PaymentVM>()
+         .ForMember(dest => dest.PaymentStatus, opt => opt.MapFrom(src => PaymentStatusLevels.ForRead(src)))
          .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src =>
             src.PaymentBookings != null && src.PaymentBookings.Any()
                 ? src.PaymentBookings.First().Booking.Worker.WorkerName
@@ -160,6 +161,7 @@ namespace NobatPlusAPI.Tools
             {
                 BookingID = pb.BookingID,
                 BookingDate = pb.Booking.BookingDate,
+                BookingStatus = pb.Booking.Status,
                 WorkerID = pb.Booking.WorkerID,
                 CustomerID = pb.Booking.CustomerID,
                 WorkshopName = pb.Booking.Worker.WorkerName,
@@ -188,11 +190,7 @@ namespace NobatPlusAPI.Tools
             ;
 
             CreateMap<PaymentHistory, PaymentHistoryVM>()
-           .ForMember(dest => dest.PaymentMethod, opt => opt.MapFrom(src =>
-               src.GatewayRequestState == PaymentHistory.RecordedInPerson ? src.PaymentMethod :
-               string.IsNullOrWhiteSpace(src.GatewayName) ? (int)PaymentMethod.Unknown :
-               src.GatewayName.Trim().Equals("Wallet", StringComparison.OrdinalIgnoreCase) ? (int)PaymentMethod.Wallet :
-               (int)PaymentMethod.Gateway))
+           .ForMember(dest => dest.PaymentMethod, opt => opt.MapFrom(src => (int)src.GetDisplayPaymentMethod()))
            .ForMember(dest => dest.Purpose, opt => opt.MapFrom(src => src.Payment.Purpose))
            .ForMember(dest => dest.CurrencyCode, opt => opt.MapFrom(src => src.Payment.CurrencyCode))
          .ForMember(dest => dest.BookingIDs, opt => opt.MapFrom(src => src.Payment.PaymentBookings.Select(x => x.BookingID).ToList()))

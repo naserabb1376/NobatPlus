@@ -77,7 +77,7 @@ public class BillingRep : IBillingRep
         {
             PaymentID = paymentId,
             Amount = amount,
-            PaymentMethod = (int)PaymentMethod.InPerson,
+            PaymentMethod = (int)PaymentMethod.OnSite,
             PaymentStatus = true,
             GatewayRequestState = PaymentHistory.RecordedInPerson,
             TrackingNumber = Guid.NewGuid().ToString("N"),

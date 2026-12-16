@@ -27,9 +27,10 @@ namespace NobatPlusDATA.ViewModels
         public decimal? VatAmount { get; set; }
         public decimal? WorkerAmount { get; set; }
         public DateTime PaymentDate { get; set; }
-        public string PaymentStatus { get; set; }
+        public string? PaymentStatus { get; set; }
         public bool PaymentFinished { get; set; }
-        public int PaymentLevel => (int)PaymentStatusLevels.FromStatus(PaymentStatus);
+        public int PaymentLevel => PaymentStatus == null
+            ? (int)PaymentStatusLevel.Unknown : (int)PaymentStatusLevels.FromStatus(PaymentStatus);
         public List<PaymentBookingItemVM> Bookings { get; set; }
 
     }
@@ -38,6 +39,7 @@ namespace NobatPlusDATA.ViewModels
     {
         public long BookingID { get; set; }
         public DateTime BookingDate { get; set; }
+        public string BookingStatus { get; set; }
         public long WorkerID { get; set; }
         public long CustomerID { get; set; }
         public string WorkerName { get; set; }

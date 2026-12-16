@@ -16,15 +16,15 @@ namespace NobatPlusAPI.Models.Payment
 
         [Display(Name = "وضعیت پرداخت")]
         // [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
-        public int PaymentIncludes { get; set; } = 0;
+        public int? PaymentIncludes { get; set; }
 
         [Display(Name = "متن وضعیت پرداخت")]
         public string PaymentStatus { get; set; } = "";
 
         [Display(Name = "مرحله پرداخت")]
-        [Range(0, 6)]
+        [Range(-1, 5)]
         public int? PaymentLevel { get; set; }
-        [Range(0, 6)]
+        [Range(-1, 5)]
         public int? PaymentStatusLevel { get; set; }
 
         [Display(Name = "از تاریخ")]
