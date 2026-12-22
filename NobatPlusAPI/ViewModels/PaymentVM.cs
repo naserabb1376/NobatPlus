@@ -13,6 +13,7 @@ namespace NobatPlusDATA.ViewModels
         public long? OwnerPersonID { get; set; }
         public long WorkerID { get; set; }
         public long CustomerID { get; set; }
+        public long DiscountID { get; set; }
         public string WorkerName { get; set; }
         public string WorkshopName { get; set; }
         public string CustomerName { get; set; }

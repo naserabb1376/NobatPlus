@@ -66,6 +66,7 @@ namespace NobatPlusDATA.Domain
 
    public class CalcPaymentDTO
     {
+        public long AppliedDiscountID { get; set; }
         public decimal AllPaymentAmount { get; set; }
         public decimal DepositAmount { get; set; }
         public decimal PayedAmount { get; set; }

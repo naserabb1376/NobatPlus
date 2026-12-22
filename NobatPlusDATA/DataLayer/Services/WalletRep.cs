@@ -226,7 +226,7 @@ namespace NobatPlusDATA.DataLayer.Services
                     VatAmount = calcPayment.Result.VatAmount,
                     PaymentDate = now,
                     PaymentFinished = calcPayment.Result.RemainAmount <= 0,
-                    DiscountID = discountId,
+                    DiscountID = calcPayment.Result.AppliedDiscountID,
                     Description = description,
                     PaymentBookings = new List<PaymentBooking>
                     {
