@@ -149,7 +149,7 @@ namespace NobatPlusAPI.Controllers
                 PaymentDate = requestBody.PaymentDate ?? DateTime.Now.ToShamsi(),
                 PaymentFinished = false,
                 OwnerPersonID = roleId == (long)BaseRole.Admin || actingProvider != null ? null : userId,
-                DiscountID = discountId,
+                DiscountID = calcPayment.Result.AppliedDiscountID,
                 Description = requestBody.Description,
                 PaymentBookings = bookingIds.Select(bookingId => new PaymentBooking
                 {
@@ -268,7 +268,7 @@ namespace NobatPlusAPI.Controllers
                 VatAmount = calcPayment.Result.VatAmount,
                 PaymentDate = requestBody.PaymentDate ?? DateTime.Now.ToShamsi(),
                 PaymentFinished = false,
-                DiscountID = discountId,
+                DiscountID = calcPayment.Result.AppliedDiscountID,
                 Description = requestBody.Description,
                 PaymentBookings = bookingIds.Select(bookingId => new PaymentBooking
                 {
@@ -526,6 +526,7 @@ namespace NobatPlusAPI.Controllers
             var result = await _PaymentRep.GetAllPaymentsAsync(
                 requestBody.BookingId,
                 isAdmin ? requestBody.CustomerId ?? 0 : 0,
+                requestBody.DiscountId,
                 requestBody.PaymentIncludes ?? (statusLevel.HasValue ? -1 : 0),
                 requestBody.PageIndex,
                 requestBody.PageSize,

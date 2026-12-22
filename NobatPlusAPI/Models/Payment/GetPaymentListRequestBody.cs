@@ -14,6 +14,10 @@ namespace NobatPlusAPI.Models.Payment
        // [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
         public long BookingId { get; set; } = 0;
 
+        [Display(Name = "کد پرداخت")]
+        // [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
+        public long DiscountId { get; set; } = 0;
+
         [Display(Name = "وضعیت پرداخت")]
         // [Required(ErrorMessage = "لطفا {0} را وارد کنید")]
         public int? PaymentIncludes { get; set; }

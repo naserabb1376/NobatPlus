@@ -147,7 +147,7 @@ namespace NobatPlusDATA.DataLayer.Services
             
         }
 
-        public async Task<ListResultObject<Payment>> GetAllPaymentsAsync(long bookingId = 0, long customerId = 0, int paymentIncludes = 0, int pageIndex = 1, int pageSize = 20, string searchText = "", string sortQuery = "", PaymentStatusLevel? statusLevel = null, DateTime? fromDate = null, DateTime? toDate = null, long ownerPersonId = 0, long providerId = 0, bool includeProviderMembers = false)
+        public async Task<ListResultObject<Payment>> GetAllPaymentsAsync(long bookingId = 0, long customerId = 0, long discountId = 0, int paymentIncludes = 0, int pageIndex = 1, int pageSize = 20, string searchText = "", string sortQuery = "", PaymentStatusLevel? statusLevel = null, DateTime? fromDate = null, DateTime? toDate = null, long ownerPersonId = 0, long providerId = 0, bool includeProviderMembers = false)
         {
             ListResultObject<Payment> results = new ListResultObject<Payment>();
             try
@@ -183,7 +183,12 @@ namespace NobatPlusDATA.DataLayer.Services
                          pb.Booking.WorkerID == providerId ||
                          (includeProviderMembers && pb.Booking.Worker.WorkerParentID == providerId))));
                 }
-                if(paymentIncludes == 0)
+                if (discountId > 0)
+                {
+                    query = query.Where(x => x.DiscountID == discountId);
+
+                }
+                if (paymentIncludes == 0)
                 {
                     query = query.Where(x => !x.PaymentFinished);
 
@@ -402,11 +407,19 @@ namespace NobatPlusDATA.DataLayer.Services
                     return result;
                 }
 
-                var ssService = await GetAllWorkerServicesAsync(customerId,bookingIds,discountId);
+                var (ssService, discountEligible, discountApplied) =
+                    await CalculateBookingServicePricesAsync(customerId, bookingIds, discountId);
                 if (!ssService.Any())
                 {
                     result.Status = false;
                     result.ErrorMessage = "خدمتی برای این رزرو یافت نشد";
+                    return result;
+                }
+
+                if (discountId > 0 && !discountEligible)
+                {
+                    result.Status = false;
+                    result.ErrorMessage = "این تخفیف برای خدمات انتخاب‌شده قابل استفاده نیست";
                     return result;
                 }
 
@@ -431,6 +444,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 result.Result.VatAmount =  vatAmount ;
                 result.Result.PayedAmount =  vatAmount + deposit + platform ;
                 result.Result.RemainAmount = allPay - result.Result.PayedAmount;
+                result.Result.AppliedDiscountID = discountApplied ? discountId : 0;
                 result.Result.workerServiceWithDiscountDtos = ssService;
             }
             catch (Exception ex)
@@ -458,7 +472,16 @@ List<long> bookingIds,
 long discountId = 0
 )
         {
+            var (items, _, _) = await CalculateBookingServicePricesAsync(customerId, bookingIds, discountId);
+            return items;
+        }
+
+        private async Task<(List<WorkerServiceWithDiscountDto> Items, bool DiscountEligible, bool DiscountApplied)>
+            CalculateBookingServicePricesAsync(long customerId, List<long> bookingIds, long discountId)
+        {
             var results = new List<WorkerServiceWithDiscountDto>();
+            var discountEligible = false;
+            var discountApplied = false;
             try
             {
                 var now = DateTime.Now.ToShamsi();
@@ -509,18 +532,6 @@ long discountId = 0
                         item.DepositPercent,
                         item.HasDynamicPricing);
 
-                    var discountPercent = await GetApplicableDiscountPercentsQuery(
-                            item.WorkerID,
-                            item.ServiceManagementID,
-                            customerId,
-                            discountId,
-                            now
-                        )
-                        .Select(x => (decimal?)x)
-                        .MaxAsync() ?? 0m;
-
-                    discountPercent = Math.Clamp(discountPercent, 0m, 100m);
-
                     if (item.UnitPriceSnapshot.HasValue)
                     {
                         resolvedPricing = new ResolvedServicePricing(
@@ -530,11 +541,27 @@ long discountId = 0
                             item.WorkerServicePriceVariantID,
                             resolvedPricing.OptionValueIds,
                             resolvedPricing.OptionSummary);
-                        discountPercent = Math.Clamp(item.DiscountPercentSnapshot ?? Convert.ToInt32(discountPercent), 0, 100);
                     }
 
-                    var priceAfterDiscount = item.PriceAfterDiscountSnapshot ??
-                        resolvedPricing.Price * (1m - (discountPercent / 100m));
+                    var bookingPercent = item.DiscountPercentSnapshot;
+                    if (!bookingPercent.HasValue && !item.PriceAfterDiscountSnapshot.HasValue)
+                    {
+                        // Older bookings do not have a stored discount.
+                        bookingPercent = await GetApplicableDiscountPercentsQuery(
+                                item.WorkerID, item.ServiceManagementID, customerId, 0, now)
+                            .Select(x => (int?)x).MaxAsync();
+                    }
+
+                    var requestedPercent = discountId > 0
+                        ? await GetApplicableDiscountPercentsQuery(
+                                item.WorkerID, item.ServiceManagementID, customerId, discountId, now)
+                            .Select(x => (int?)x).MaxAsync()
+                        : null;
+
+                    var (discountPercent, priceAfterDiscount, usedRequestedDiscount) = ChooseServiceDiscount(
+                        resolvedPricing.Price, bookingPercent, item.PriceAfterDiscountSnapshot, requestedPercent);
+                    discountEligible |= requestedPercent.HasValue;
+                    discountApplied |= usedRequestedDiscount;
 
                     results.Add(new WorkerServiceWithDiscountDto
                     {
@@ -552,7 +579,7 @@ long discountId = 0
                         WorkerServicePriceVariantID = resolvedPricing.VariantId,
                         AppliedOptionValueIDs = resolvedPricing.OptionValueIds,
                         AppliedOptionSummary = resolvedPricing.OptionSummary,
-                        DiscountPercent = Convert.ToInt32(discountPercent),
+                        DiscountPercent = discountPercent,
                         PriceAfterDiscount = priceAfterDiscount
                     });
                 }
@@ -562,7 +589,25 @@ long discountId = 0
                 throw;
             }
 
-            return results;
+            return (results, discountEligible, discountApplied);
+        }
+
+        internal static (int Percent, decimal FinalPrice, bool UsedRequestedDiscount) ChooseServiceDiscount(
+            decimal basePrice, int? bookingPercent, decimal? bookingFinalPrice, int? requestedPercent)
+        {
+            var originalPercent = Math.Clamp(bookingPercent ??
+                (bookingFinalPrice.HasValue && basePrice > 0
+                    ? (int)Math.Round(Math.Clamp((basePrice - bookingFinalPrice.Value) * 100m / basePrice, 0m, 100m))
+                    : 0), 0, 100);
+            var originalFinalPrice = bookingFinalPrice ?? basePrice * (1m - originalPercent / 100m);
+            if (requestedPercent is >= 1 and <= 100)
+            {
+                var requestedFinalPrice = basePrice * (1m - requestedPercent.Value / 100m);
+                if (requestedFinalPrice < originalFinalPrice)
+                    return (requestedPercent.Value, requestedFinalPrice, true);
+            }
+
+            return (originalPercent, originalFinalPrice, false);
         }
 
 
@@ -658,6 +703,7 @@ long discountId = 0
                 join d in _context.Discounts on sd.DiscountId equals d.ID
                 where sd.ServiceManagementId == serviceManagementId
                       && (sd.WorkerId == null || sd.WorkerId <= 0 || sd.WorkerId == workerId)
+                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
                       && d.StartDate <= now && d.EndDate >= now
                       && (
                             (discountId <= 0 && d.CodeRequired == false) ||
@@ -671,6 +717,7 @@ long discountId = 0
                 join d in _context.Discounts on cd.DiscountId equals d.ID
                 where (customerId > 0 && cd.CustomerId == customerId)
                       && (cd.WorkerId <= 0 || cd.WorkerId == workerId)
+                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
                       && d.StartDate <= now && d.EndDate >= now
                       && (
                             (discountId <= 0 && d.CodeRequired == false) ||
@@ -687,6 +734,7 @@ long discountId = 0
                        || ((da.WorkerId == null || da.WorkerId <= 0) && da.AdminId != null && da.AdminId > 0))
                       && !d.ServiceDiscounts.Any()
                       && !d.CustomerDiscounts.Any()
+                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
                       && d.StartDate <= now && d.EndDate >= now
                       && (
                             (discountId <= 0 && d.CodeRequired == false) ||
