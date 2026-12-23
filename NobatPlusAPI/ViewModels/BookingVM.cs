@@ -1,10 +1,12 @@
 ﻿using Domain;
 using Domains;
+using NobatPlusDATA.Domain;
 
 namespace NobatPlusDATA.ViewModels
 {
     public class BookingVM : BaseEntity
     {
+        public List<BookingRefundSummary> Refunds { get; set; } = new();
         public long WorkerID { get; set; }
         public long CustomerID { get; set; }
         public DateTime BookingStartDate { get; set; }

@@ -14,6 +14,7 @@ namespace NobatPlusDATA.Domain
 
     public class WalletTransaction : BaseEntity
     {
+        public long? PaymentRefundID { get; set; }
         public long WalletID { get; set; }
         public long? BookingID { get; set; }
         public long? PaymentID { get; set; }

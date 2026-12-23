@@ -79,7 +79,7 @@ namespace NobatPlusDATA.DataLayer.Services
                         Income = group.Where(x => x.TransactionType == "earning").Sum(x => x.Amount),
                         Outcome = group.Where(x =>
                             x.TransactionType == "settlement_paid" ||
-                            x.TransactionType == "cancellation_reversal").Sum(x => x.Amount),
+                           x.TransactionType == "cancellation_reversal" || x.TransactionType == "refund_reversal").Sum(x => x.Amount),
                         Count = group.Count()
                     })
                     .ToList();
@@ -106,7 +106,7 @@ namespace NobatPlusDATA.DataLayer.Services
                     .Where(x => x.FinancialAccountID == account.ID && x.TransactionType == "earning" && x.Status == "success")
                     .SumAsync(x => x.Amount);
                 var cancelledEarnings = await _context.FinancialTransactions
-                    .Where(x => x.FinancialAccountID == account.ID && x.TransactionType == "cancellation_reversal" && x.Status == "success")
+                    .Where(x => x.FinancialAccountID == account.ID && (x.TransactionType == "cancellation_reversal" || x.TransactionType == "refund_reversal") && x.Status == "success")
                     .SumAsync(x => x.Amount);
                 var totalEarned = grossEarned - cancelledEarnings;
 
@@ -126,10 +126,10 @@ namespace NobatPlusDATA.DataLayer.Services
                     TotalEarned = totalEarned,
                     TotalSettled = totalSettled,
                     FilteredIncome = filteredRows.Where(x => x.TransactionType == "earning").Sum(x => x.Amount)
-                        - filteredRows.Where(x => x.TransactionType == "cancellation_reversal").Sum(x => x.Amount),
+                        - filteredRows.Where(x => x.TransactionType == "cancellation_reversal" || x.TransactionType == "refund_reversal").Sum(x => x.Amount),
                     FilteredOutcome = filteredRows.Where(x =>
                         x.TransactionType == "settlement_paid" ||
-                        x.TransactionType == "cancellation_reversal").Sum(x => x.Amount),
+                        x.TransactionType == "cancellation_reversal" || x.TransactionType == "refund_reversal").Sum(x => x.Amount),
                     AverageTransactionAmount = filteredRows.Count > 0 ? filteredRows.Average(x => x.Amount) : 0,
                     FilteredTransactionCount = filteredRows.Count,
                     Iban = account.Iban,
@@ -470,15 +470,26 @@ namespace NobatPlusDATA.DataLayer.Services
                     .Select(x => x.ID).ToListAsync()
                 : new List<long> { account.WorkerID };
 
+            // Existing credited earnings remain on hold until a final refund or keep decision.
+            var held = await _context.FinancialTransactions.AsNoTracking()
+                .Where(x => x.FinancialAccountID == account.ID && x.Status == "success" && x.TransactionType == "earning" &&
+                    x.PaymentID.HasValue && _context.PaymentBookings.Any(link => link.PaymentID == x.PaymentID &&
+                        link.Payment.PaymentStatus != "refunded" &&
+                        (x.BookingID == null || link.BookingID == x.BookingID) &&
+                        link.RefundDecision != BookingRefundDecision.Keep &&
+                        (link.Booking.IsCancelled || link.Booking.Status == "2" || link.Booking.Status == "3")))
+                .SumAsync(x => x.Amount);
             var payments = await _context.Payments
                 .Include(x => x.PaymentDetails)
                 .Include(x => x.PaymentBookings).ThenInclude(x => x.Booking)
                 .AsNoTracking()
                 .AsSplitQuery()
                 .Where(x => x.Purpose == PaymentPurposes.Service && x.PaymentStatus != "refunded")
-                .Where(x => x.PaymentBookings.Any(pb => workerIds.Contains(pb.Booking.WorkerID) && !pb.Booking.IsCancelled))
+                .Where(x => x.PaymentBookings.Any(pb => workerIds.Contains(pb.Booking.WorkerID) &&
+                    (pb.RefundDecision == BookingRefundDecision.Keep ||
+                     (!pb.Booking.IsCancelled && pb.Booking.Status != "2" && pb.Booking.Status != "3"))))
                 .ToListAsync();
-            if (payments.Count == 0) return 0m;
+            if (payments.Count == 0) return Math.Max(0, held);
 
             var paymentIds = payments.Select(x => x.ID).ToList();
             var gatewayReceipts = await _context.PaymentHistories.AsNoTracking()
@@ -501,7 +512,7 @@ namespace NobatPlusDATA.DataLayer.Services
             var now = DateTime.Now.ToShamsi();
             var newTransactions = new List<FinancialTransaction>();
             var destination = businessSetting?.SettlementDestination ?? "Business";
-            var reviewHold = 0m;
+            var reviewHold = Math.Max(0, held);
 
             foreach (var payment in payments)
             {
@@ -537,9 +548,10 @@ namespace NobatPlusDATA.DataLayer.Services
                 {
                     // The old entry already captures the account's historical share of the whole payment.
                     // A legacy aggregate spanning a cancelled booking must be reviewed separately.
-                    if (payment.PaymentBookings.Any(x => x.Booking.IsCancelled))
+                    if (payment.PaymentBookings.Any(x => x.RefundDecision != BookingRefundDecision.Keep &&
+                        (x.Booking.IsCancelled || x.Booking.Status == "2" || x.Booking.Status == "3")))
                     {
-                        var activeBookingIds = payment.PaymentBookings.Where(x => !x.Booking.IsCancelled)
+                        var activeBookingIds = payment.PaymentBookings.Where(x => !x.Booking.IsCancelled && x.Booking.Status != "2" && x.Booking.Status != "3")
                             .Select(x => x.BookingID).ToHashSet();
                         reviewHold += Math.Max(0, history.Where(x => !x.BookingID.HasValue || activeBookingIds.Contains(x.BookingID.Value))
                             .Sum(x => x.Amount));
@@ -550,7 +562,8 @@ namespace NobatPlusDATA.DataLayer.Services
                     continue;
                 }
 
-                foreach (var link in payment.PaymentBookings.Where(x => workerIds.Contains(x.Booking.WorkerID) && !x.Booking.IsCancelled))
+                foreach (var link in payment.PaymentBookings.Where(x => workerIds.Contains(x.Booking.WorkerID) &&
+                    (x.RefundDecision == BookingRefundDecision.Keep || (!x.Booking.IsCancelled && x.Booking.Status is not ("2" or "3")))))
                 {
                     var workerId = link.Booking.WorkerID;
                     var hasDetails = payment.PaymentDetails.Count > 0;

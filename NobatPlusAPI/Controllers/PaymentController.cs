@@ -327,6 +327,28 @@ namespace NobatPlusAPI.Controllers
         }
 
 
+        [HttpPost("SetBookingRefundDecision_Base")]
+        public async Task<ActionResult<BitResultObject>> SetBookingRefundDecision_Base(SetBookingRefundDecisionRequest request)
+        {
+            var personId = User.GetCurrentUserId();
+            var roleId = User.GetCurrentRoleId();
+            var isAdmin = roleId == (long)BaseRole.Admin;
+            var provider = await GetPaymentProviderScopeAsync(personId, roleId);
+            if (!isAdmin && provider == null) return Forbid();
+            if (request.RefundMethod != BookingRefundMethod.None)
+                return BadRequest(new BitResultObject { Status = false, ErrorMessage = "روش استرداد را مشتری انتخاب می‌کند" });
+            var result = await _billingRep.SetBookingRefundDecisionAsync(request.BookingID, request.PaymentID,
+                request.RefundDecision, request.RequestID, request.Description, personId, isAdmin, provider);
+            return result.Status ? Ok(result) : BadRequest(result);
+        }
+
+        [HttpPost("ChooseBookingRefundMethod_Base")]
+        public async Task<ActionResult<BitResultObject>> ChooseBookingRefundMethod_Base(ChooseBookingRefundMethodRequest request)
+        {
+            var result = await _billingRep.ChooseBookingRefundMethodAsync(request.RefundID, request.RefundMethod, User.GetCurrentUserId());
+            return result.Status ? Ok(result) : BadRequest(result);
+        }
+
         [HttpPost("RegisterInPersonPayment")]
         public async Task<ActionResult<BitResultObject>> RegisterInPersonPayment(
             RegisterInPersonPaymentRequestBody requestBody)
@@ -513,6 +535,8 @@ namespace NobatPlusAPI.Controllers
 
             var numericLevel = requestBody.PaymentLevel ?? requestBody.PaymentStatusLevel;
             PaymentStatusLevel? statusLevel = numericLevel.HasValue ? (PaymentStatusLevel)numericLevel.Value : null;
+            if (statusLevel.HasValue && !Enum.IsDefined(statusLevel.Value))
+                return BadRequest(new BitResultObject { Status = false, ErrorMessage = "وضعیت عددی پرداخت معتبر نیست" });
             if (!string.IsNullOrWhiteSpace(requestBody.PaymentStatus))
             {
                 var textLevel = PaymentStatusLevels.FromStatus(requestBody.PaymentStatus);
@@ -564,14 +588,19 @@ namespace NobatPlusAPI.Controllers
             if (result.Status)
             {
                 var roleId = User.GetCurrentRoleId();
-                if (roleId == (long)BaseRole.Admin)
-                    return Ok(_mapper.Map<RowResultObject<PaymentVM>>(result));
-
                 var userId = User.GetCurrentUserId();
-                if (userId <= 0 || result.Result == null) return Forbid();
+                if (result.Result == null) return NotFound();
+                if (userId <= 0) return Forbid();
+                var isAdmin = roleId == (long)BaseRole.Admin;
                 var (providerId, includeMembers) = await GetPaymentReadProviderAsync(userId, roleId);
-                var payment = MapPaymentForRead(result.Result, userId, providerId, includeMembers);
-                return payment == null ? Forbid() : Ok(new RowResultObject<PaymentVM> { Result = payment });
+                var payment = isAdmin ? _mapper.Map<PaymentVM>(result.Result) : MapPaymentForRead(result.Result, userId, providerId, includeMembers);
+                if (payment == null) return Forbid();
+                var provider = providerId > 0 ? new PaymentProviderScope(userId, providerId, includeMembers) : null;
+                var refunds = await _billingRep.GetBookingRefundSummariesAsync(payment.Bookings.Select(x => x.BookingID).ToArray(),
+                    payment.ID, userId, isAdmin, provider);
+                foreach (var booking in payment.Bookings)
+                    booking.Refund = refunds.FirstOrDefault(x => x.BookingID == booking.BookingID);
+                return Ok(new RowResultObject<PaymentVM> { Result = payment });
             }
             return BadRequest(result);
         }

@@ -38,6 +38,8 @@ namespace NobatPlusDATA.DataLayer
         public DbSet<PaymentHistory> PaymentHistories { get; set; }
         public DbSet<PaymentDetail> PaymentDetails { get; set; }
         public DbSet<PaymentBooking> PaymentBookings { get; set; }
+        public DbSet<PaymentRefund> PaymentRefunds { get; set; }
+        public DbSet<PaymentRefundReceipt> PaymentRefundReceipts { get; set; }
         public DbSet<Login> Logins { get; set; }
         public DbSet<Register> Registers { get; set; }
         public DbSet<Payment> Payments { get; set; }
@@ -463,6 +465,33 @@ namespace NobatPlusDATA.DataLayer
                 .WithMany(s => s.Reviews)
                 .HasForeignKey(cd => cd.CustomerID)
                 .OnDelete(DeleteBehavior.NoAction);
+
+            modelBuilder.Entity<PaymentBooking>().HasIndex(x => x.RefundDecisionRequestID).IsUnique()
+                .HasFilter("[RefundDecisionRequestID] IS NOT NULL");
+            modelBuilder.Entity<PaymentBooking>().Property(x => x.WaivedAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<PaymentRefund>(entity =>
+            {
+                entity.HasIndex(x => x.RequestID).IsUnique();
+                entity.Property(x => x.Amount).HasPrecision(18, 2);
+                entity.HasOne(x => x.PaymentBooking).WithOne(x => x.Refund)
+                    .HasForeignKey<PaymentRefund>(x => new { x.PaymentID, x.BookingID }).OnDelete(DeleteBehavior.NoAction);
+            });
+            modelBuilder.Entity<PaymentRefundReceipt>(entity =>
+            {
+                entity.HasKey(x => new { x.PaymentRefundID, x.PaymentHistoryID });
+                entity.HasIndex(x => x.PaymentHistoryID).IsUnique();
+                entity.Property(x => x.Amount).HasPrecision(18, 2);
+                entity.HasOne(x => x.PaymentRefund).WithMany(x => x.Receipts).OnDelete(DeleteBehavior.NoAction);
+                entity.HasOne(x => x.PaymentHistory).WithMany().OnDelete(DeleteBehavior.NoAction);
+            });
+            modelBuilder.Entity<WalletTransaction>().HasOne<PaymentRefund>().WithMany()
+                .HasForeignKey(x => x.PaymentRefundID).OnDelete(DeleteBehavior.NoAction);
+            modelBuilder.Entity<WalletTransaction>().HasIndex(x => x.PaymentRefundID).IsUnique()
+                .HasFilter("[PaymentRefundID] IS NOT NULL");
+            modelBuilder.Entity<FinancialTransaction>().HasOne<PaymentRefund>().WithMany()
+                .HasForeignKey(x => x.PaymentRefundID).OnDelete(DeleteBehavior.NoAction);
+            modelBuilder.Entity<FinancialTransaction>().HasIndex(x => new { x.PaymentRefundID, x.FinancialAccountID }).IsUnique()
+                .HasFilter("[PaymentRefundID] IS NOT NULL");
 
             modelBuilder.Entity<PaymentBooking>()
                 .HasKey(pb => new { pb.PaymentID, pb.BookingID });

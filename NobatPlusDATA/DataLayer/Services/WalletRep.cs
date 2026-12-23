@@ -185,7 +185,7 @@ namespace NobatPlusDATA.DataLayer.Services
             {
                 await _billingRep.AcquireLockAsync();
                 var bookingExists = await _context.Bookings.AnyAsync(x => x.ID == bookingId && x.CustomerID == customerId &&
-                    !x.IsCancelled && x.Status != "2");
+                    !x.IsCancelled && x.Status != "2" && x.Status != "3" && x.Status != "5");
                 if (!bookingExists)
                 {
                     result.Status = false;

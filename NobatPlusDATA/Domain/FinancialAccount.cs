@@ -18,6 +18,7 @@ namespace NobatPlusDATA.Domain
 
     public class FinancialTransaction : BaseEntity
     {
+        public long? PaymentRefundID { get; set; }
         public long FinancialAccountID { get; set; }
         public long? BookingID { get; set; }
         public long? PaymentID { get; set; }

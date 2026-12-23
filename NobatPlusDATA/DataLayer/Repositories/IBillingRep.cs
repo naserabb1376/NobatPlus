@@ -5,6 +5,10 @@ namespace NobatPlusDATA.DataLayer.Repositories;
 
 public interface IBillingRep
 {
+    Task<BitResultObject> CloseUnpaidBookingAsync(long bookingId);
+    Task<BitResultObject> SetBookingRefundDecisionAsync(long bookingId, long paymentId, BookingRefundDecision decision, Guid requestId, string? reason, long personId, bool isAdmin, PaymentProviderScope? provider);
+    Task<BitResultObject> ChooseBookingRefundMethodAsync(long refundId, BookingRefundMethod method, long personId);
+    Task<List<BookingRefundSummary>> GetBookingRefundSummariesAsync(long[] bookingIds, long paymentId, long personId, bool isAdmin, PaymentProviderScope? provider);
     Task<BitResultObject> CreateWalletTopUpAsync(long customerId, long personId, decimal amount, string? description);
     Task<BitResultObject> SavePlanAsync(SubscriptionPlan plan, bool isAdmin);
     Task<BitResultObject> SaveBusinessSettingsAsync(BusinessBillingSetting setting, long personId, bool isAdmin);

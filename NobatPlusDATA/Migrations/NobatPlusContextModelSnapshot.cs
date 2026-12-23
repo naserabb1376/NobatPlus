@@ -1794,6 +1794,9 @@ namespace NobatPlusDATA.Migrations
                     b.Property<long?>("PaymentID")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("PaymentRefundID")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("ReferenceNumber")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -1824,6 +1827,10 @@ namespace NobatPlusDATA.Migrations
                     b.HasIndex("PaymentID");
 
                     b.HasIndex("SettlementRequestID");
+
+                    b.HasIndex("PaymentRefundID", "FinancialAccountID")
+                        .IsUnique()
+                        .HasFilter("[PaymentRefundID] IS NOT NULL");
 
                     b.ToTable("FinancialTransactions");
                 });
@@ -2184,9 +2191,35 @@ namespace NobatPlusDATA.Migrations
                     b.Property<long>("BookingID")
                         .HasColumnType("bigint");
 
+                    b.Property<DateTime?>("FinancialClosedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RefundDecision")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("RefundDecisionByPersonID")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("RefundDecisionDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("RefundDecisionRequestID")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RefundReason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal>("WaivedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.HasKey("PaymentID", "BookingID");
 
                     b.HasIndex("BookingID");
+
+                    b.HasIndex("RefundDecisionRequestID")
+                        .IsUnique()
+                        .HasFilter("[RefundDecisionRequestID] IS NOT NULL");
 
                     b.ToTable("PaymentBookings");
                 });
@@ -2343,6 +2376,73 @@ namespace NobatPlusDATA.Migrations
                         .HasFilter("[PaymentStatus] = 1 AND [GatewayRequestState] = N'verified' AND [GatewayName] IS NOT NULL AND [TransactionCode] IS NOT NULL");
 
                     b.ToTable("PaymentHistories");
+                });
+
+            modelBuilder.Entity("NobatPlusDATA.Domain.PaymentRefund", b =>
+                {
+                    b.Property<long>("ID")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("ID"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("BookingID")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreateDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Method")
+                        .HasColumnType("int");
+
+                    b.Property<long>("PaymentID")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("RequestID")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TrackingCode")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("ID");
+
+                    b.HasIndex("RequestID")
+                        .IsUnique();
+
+                    b.HasIndex("PaymentID", "BookingID")
+                        .IsUnique();
+
+                    b.ToTable("PaymentRefunds");
+                });
+
+            modelBuilder.Entity("NobatPlusDATA.Domain.PaymentRefundReceipt", b =>
+                {
+                    b.Property<long>("PaymentRefundID")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("PaymentHistoryID")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("PaymentRefundID", "PaymentHistoryID");
+
+                    b.HasIndex("PaymentHistoryID")
+                        .IsUnique();
+
+                    b.ToTable("PaymentRefundReceipts");
                 });
 
             modelBuilder.Entity("NobatPlusDATA.Domain.Person", b =>
@@ -3201,6 +3301,9 @@ namespace NobatPlusDATA.Migrations
                     b.Property<long?>("PaymentID")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("PaymentRefundID")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("ReferenceNumber")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -3227,6 +3330,10 @@ namespace NobatPlusDATA.Migrations
                     b.HasIndex("BookingID");
 
                     b.HasIndex("PaymentID");
+
+                    b.HasIndex("PaymentRefundID")
+                        .IsUnique()
+                        .HasFilter("[PaymentRefundID] IS NOT NULL");
 
                     b.HasIndex("WalletID");
 
@@ -4336,6 +4443,11 @@ namespace NobatPlusDATA.Migrations
                         .HasForeignKey("PaymentID")
                         .OnDelete(DeleteBehavior.NoAction);
 
+                    b.HasOne("NobatPlusDATA.Domain.PaymentRefund", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentRefundID")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("NobatPlusDATA.Domain.SettlementRequest", "SettlementRequest")
                         .WithMany("Transactions")
                         .HasForeignKey("SettlementRequestID")
@@ -4497,6 +4609,36 @@ namespace NobatPlusDATA.Migrations
                         .IsRequired();
 
                     b.Navigation("Payment");
+                });
+
+            modelBuilder.Entity("NobatPlusDATA.Domain.PaymentRefund", b =>
+                {
+                    b.HasOne("NobatPlusDATA.Domain.PaymentBooking", "PaymentBooking")
+                        .WithOne("Refund")
+                        .HasForeignKey("NobatPlusDATA.Domain.PaymentRefund", "PaymentID", "BookingID")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("PaymentBooking");
+                });
+
+            modelBuilder.Entity("NobatPlusDATA.Domain.PaymentRefundReceipt", b =>
+                {
+                    b.HasOne("NobatPlusDATA.Domain.PaymentHistory", "PaymentHistory")
+                        .WithMany()
+                        .HasForeignKey("PaymentHistoryID")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("NobatPlusDATA.Domain.PaymentRefund", "PaymentRefund")
+                        .WithMany("Receipts")
+                        .HasForeignKey("PaymentRefundID")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("PaymentHistory");
+
+                    b.Navigation("PaymentRefund");
                 });
 
             modelBuilder.Entity("NobatPlusDATA.Domain.Person", b =>
@@ -4742,6 +4884,11 @@ namespace NobatPlusDATA.Migrations
                     b.HasOne("NobatPlusDATA.Domain.Payment", "Payment")
                         .WithMany()
                         .HasForeignKey("PaymentID")
+                        .OnDelete(DeleteBehavior.NoAction);
+
+                    b.HasOne("NobatPlusDATA.Domain.PaymentRefund", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentRefundID")
                         .OnDelete(DeleteBehavior.NoAction);
 
                     b.HasOne("NobatPlusDATA.Domain.Wallet", "Wallet")
@@ -5029,9 +5176,19 @@ namespace NobatPlusDATA.Migrations
                     b.Navigation("PaymentDetails");
                 });
 
+            modelBuilder.Entity("NobatPlusDATA.Domain.PaymentBooking", b =>
+                {
+                    b.Navigation("Refund");
+                });
+
             modelBuilder.Entity("NobatPlusDATA.Domain.PaymentDetail", b =>
                 {
                     b.Navigation("OptionValues");
+                });
+
+            modelBuilder.Entity("NobatPlusDATA.Domain.PaymentRefund", b =>
+                {
+                    b.Navigation("Receipts");
                 });
 
             modelBuilder.Entity("NobatPlusDATA.Domain.Person", b =>

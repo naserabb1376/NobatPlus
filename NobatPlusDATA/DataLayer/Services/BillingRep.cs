@@ -9,7 +9,7 @@ using NobatPlusDATA.Tools;
 
 namespace NobatPlusDATA.DataLayer.Services;
 
-public class BillingRep : IBillingRep
+public partial class BillingRep : IBillingRep
 {
     private readonly NobatPlusContext _context;
     public BillingRep(NobatPlusContext context) => _context = context;
@@ -61,7 +61,7 @@ public class BillingRep : IBillingRep
         Money(amount);
         var payment = await _context.Payments.SingleAsync(x => x.ID == paymentId);
         if (!payment.IsActive || payment.PaymentStatus == "refunded" || payment.CurrencyCode != "IRR" ||
-            await _context.PaymentBookings.AnyAsync(x => x.PaymentID == paymentId && (x.Booking.IsCancelled || x.Booking.Status == "2")))
+            await HasBlockedBookingPaymentAsync(paymentId))
             throw new InvalidOperationException("این پرداخت برای ثبت دریافت حضوری معتبر نیست");
 
         if (await _context.PaymentHistories.AnyAsync(x => x.PaymentID == paymentId && !x.PaymentStatus &&
@@ -137,7 +137,7 @@ public class BillingRep : IBillingRep
         if (!payment.IsActive || payment.PaymentFinished || payment.PaymentStatus == "refunded") throw new InvalidOperationException("پرداخت قابل انجام نیست");
         if (payment.Purpose == PaymentPurposes.Service)
         {
-            if (await _context.PaymentBookings.AnyAsync(x => x.PaymentID == paymentId && (x.Booking.IsCancelled || x.Booking.Status == "2")))
+            if (await HasBlockedBookingPaymentAsync(paymentId))
                 throw new InvalidOperationException("رزرو لغوشده قابل پرداخت نیست");
             // Legacy service creation stored a planned deposit as PayedAmount.
             // Successful history rows are the source of truth when requesting payment.
@@ -191,7 +191,8 @@ public class BillingRep : IBillingRep
         history.GatewayMessage = message;
         history.UpdateDate = DateTime.Now;
 
-        if (payment.PaymentFinished || payment.PaymentStatus == "refunded" ||
+        if (payment.PaymentFinished || payment.PaymentStatus is "refunded" or "cancelled" ||
+            await _context.PaymentBookings.AnyAsync(x => x.PaymentID == payment.ID && x.FinancialClosedAt != null) ||
             await _context.PaymentHistories.AnyAsync(x => x.PaymentID == payment.ID && x.ID > history.ID &&
                 (x.PaymentStatus || x.GatewayRequestState == "creating" || x.GatewayRequestState == "requested")))
             return history.ID;
@@ -816,6 +817,8 @@ public class BillingRep : IBillingRep
         if (history.PaymentStatus) return history.ID;
         if (string.IsNullOrWhiteSpace(transactionCode)) throw new InvalidOperationException("شناسه تراکنش درگاه دریافت نشد");
         var payment = await _context.Payments.SingleAsync(x => x.ID == history.PaymentID);
+        if (await _context.PaymentBookings.AnyAsync(x => x.PaymentID == payment.ID && x.FinancialClosedAt != null))
+            throw new InvalidOperationException("حساب نوبت بسته است؛ نتیجه جدید درگاه نیازمند بررسی مالی است");
         if (payment.PaymentFinished || history.Amount <= 0 || history.Amount > payment.AllPaymentAmount - payment.PayedAmount)
             throw new InvalidOperationException("مبلغ تاییدشده با مانده پرداخت سازگار نیست؛ بررسی مالی لازم است");
         payment.PayedAmount += history.Amount;

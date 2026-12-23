@@ -79,6 +79,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 }
                 var original = await _context.Payments.AsNoTracking().SingleAsync(x => x.ID == Payment.ID);
                 if (original.Purpose != PaymentPurposes.Service || original.PaymentFinished || original.PayedAmount > 0 ||
+                    await _context.PaymentBookings.AnyAsync(x => x.PaymentID == Payment.ID && x.FinancialClosedAt != null) ||
                     await _context.PaymentHistories.AnyAsync(x => x.PaymentID == Payment.ID && (x.PaymentStatus || x.GatewayRequestState == "creating" || x.GatewayRequestState == "requested")))
                     throw new InvalidOperationException("پرداخت دارای سابقه مالی یا درخواست درگاه قابل ویرایش نیست");
                 Payment.Purpose = original.Purpose; Payment.OwnerPersonID = original.OwnerPersonID; Payment.CurrencyCode = original.CurrencyCode;
@@ -307,11 +308,15 @@ namespace NobatPlusDATA.DataLayer.Services
             BitResultObject result = new BitResultObject();
             try
             {
+                await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+                await _billingRep.AcquireLockAsync();
                 if (Payment.Purpose != PaymentPurposes.Service || Payment.PaymentFinished || Payment.PayedAmount > 0 ||
+                    await _context.PaymentBookings.AnyAsync(x => x.PaymentID == Payment.ID && x.FinancialClosedAt != null) ||
                     await _context.PaymentHistories.AnyAsync(x => x.PaymentID == Payment.ID))
                     throw new InvalidOperationException("پرداخت دارای سابقه مالی قابل حذف نیست");
                 _context.Payments.Remove(Payment);
                 await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
                 result.ID = Payment.ID;
                 _context.Entry(Payment).State = EntityState.Detached;
             }
@@ -404,6 +409,15 @@ namespace NobatPlusDATA.DataLayer.Services
                 {
                     result.Status = false;
                     result.ErrorMessage = "یک یا چند رزرو متعلق به این مشتری نیست";
+                    return result;
+                }
+
+                if (await _context.Bookings.AnyAsync(x => bookingIds.Contains(x.ID) &&
+                    (x.IsCancelled || x.Status == "2" || x.Status == "3" || x.Status == "5" ||
+                     x.PaymentBookings.Any(p => p.FinancialClosedAt != null))))
+                {
+                    result.Status = false;
+                    result.ErrorMessage = "برای نوبت نهایی‌شده یا نیازمند جابه‌جایی نمی‌توان پرداخت جدید ثبت کرد";
                     return result;
                 }
 
@@ -763,6 +777,9 @@ long discountId = 0
 
                 // بررسی تکراری بودن BookingID در لیست ورودی
                 if (bookingIds.Count != bookingIds.Distinct().Count())
+                    return false;
+                if (await _context.Bookings.AnyAsync(x => bookingIds.Contains(x.ID) &&
+                    (x.IsCancelled || x.Status == "2" || x.Status == "3" || x.Status == "5")))
                     return false;
 
                 // بررسی تکراری بودن BookingID در دیتابیس
