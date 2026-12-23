@@ -38,6 +38,7 @@ namespace NobatPlusDATA.ViewModels
 
     public class PaymentBookingItemVM
     {
+        public BookingRefundSummary? Refund { get; set; }
         public long BookingID { get; set; }
         public DateTime BookingDate { get; set; }
         public string BookingStatus { get; set; }

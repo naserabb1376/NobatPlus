@@ -9,10 +9,21 @@ namespace NobatPlusDATA.DataLayer.Services
     public class PaymentBookingRep : IPaymentBookingRep
     {
         private readonly NobatPlusContext _context;
+        private readonly IBillingRep _billingRep;
 
-        public PaymentBookingRep(NobatPlusContext context)
+        public PaymentBookingRep(NobatPlusContext context, IBillingRep billingRep)
         {
             _context = context;
+            _billingRep = billingRep;
+        }
+
+        private async Task EnsureLinksAreEditableAsync(List<PaymentBooking> rows)
+        {
+            var ids = rows.Select(x => x.PaymentID).Distinct().ToList();
+            if (await _context.Payments.AnyAsync(x => ids.Contains(x.ID) &&
+                    (x.PayedAmount > 0 || x.PaymentFinished || x.PaymentBookings.Any(link => link.FinancialClosedAt != null))) ||
+                await _context.PaymentHistories.AnyAsync(x => ids.Contains(x.PaymentID)))
+                throw new InvalidOperationException("روابط پرداخت دارای سابقه مالی یا بسته‌شده قابل تغییر نیست");
         }
 
         public async Task<BitResultObject> AddPaymentBookingsAsync(List<PaymentBooking> paymentBookings)
@@ -20,8 +31,15 @@ namespace NobatPlusDATA.DataLayer.Services
             BitResultObject result = new BitResultObject();
             try
             {
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+                await _billingRep.AcquireLockAsync();
+                await EnsureLinksAreEditableAsync(paymentBookings);
+                var ids = paymentBookings.Select(x => x.BookingID).ToArray();
+                if (await _context.Bookings.AnyAsync(x => ids.Contains(x.ID) && (x.IsCancelled || x.Status == "2" || x.Status == "3")))
+                    throw new InvalidOperationException("نوبت نهایی‌شده قابل اتصال به پرداخت نیست");
                 await _context.PaymentBookings.AddRangeAsync(paymentBookings);
                 await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
                 result.ID = paymentBookings.FirstOrDefault()?.PaymentID ?? 0;
                 foreach (var item in paymentBookings) _context.Entry(item).State = EntityState.Detached;
             }
@@ -38,8 +56,15 @@ namespace NobatPlusDATA.DataLayer.Services
             BitResultObject result = new BitResultObject();
             try
             {
-                _context.PaymentBookings.UpdateRange(paymentBookings);
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+                await _billingRep.AcquireLockAsync();
+                await EnsureLinksAreEditableAsync(paymentBookings);
+                // Both editable fields form the primary key; this action must not overwrite closure metadata.
+                foreach (var row in paymentBookings)
+                    if (!await _context.PaymentBookings.AnyAsync(x => x.PaymentID == row.PaymentID && x.BookingID == row.BookingID))
+                        throw new InvalidOperationException("رابط پرداخت و نوبت یافت نشد");
                 await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
                 result.ID = paymentBookings.FirstOrDefault()?.PaymentID ?? 0;
                 foreach (var item in paymentBookings) _context.Entry(item).State = EntityState.Detached;
             }
@@ -56,8 +81,12 @@ namespace NobatPlusDATA.DataLayer.Services
             BitResultObject result = new BitResultObject();
             try
             {
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+                await _billingRep.AcquireLockAsync();
+                await EnsureLinksAreEditableAsync(paymentBookings);
                 _context.PaymentBookings.RemoveRange(paymentBookings);
                 await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
                 result.ID = paymentBookings.FirstOrDefault()?.PaymentID ?? 0;
                 foreach (var item in paymentBookings) _context.Entry(item).State = EntityState.Detached;
             }

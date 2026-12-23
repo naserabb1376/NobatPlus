@@ -57,6 +57,14 @@ namespace NobatPlusDATA.Domain
 
     public class PaymentBooking
     {
+        public BookingRefundDecision RefundDecision { get; set; }
+        public DateTime? RefundDecisionDate { get; set; }
+        public long? RefundDecisionByPersonID { get; set; }
+        public Guid? RefundDecisionRequestID { get; set; }
+        public string? RefundReason { get; set; }
+        public decimal WaivedAmount { get; set; }
+        public DateTime? FinancialClosedAt { get; set; }
+        public PaymentRefund? Refund { get; set; }
         public long PaymentID { get; set; }
         public Payment Payment { get; set; }
 

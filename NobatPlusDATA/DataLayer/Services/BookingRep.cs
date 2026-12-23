@@ -134,6 +134,13 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 var bookingTimeChanged = previousBooking.WorkerID != Booking.WorkerID ||
                                          previousBooking.BookingDate != Booking.BookingDate;
+                if ((previousBooking.WorkerID != Booking.WorkerID || previousBooking.CustomerID != Booking.CustomerID) &&
+                    await _context.PaymentBookings.AnyAsync(x => x.BookingID == Booking.ID))
+                    throw new InvalidOperationException("متخصص یا مشتری نوبت دارای پرداخت قابل تغییر نیست");
+                if ((bookingTimeChanged || previousBooking.CustomerID != Booking.CustomerID ||
+                     Booking.Status != previousBooking.Status || Booking.IsCancelled != previousBooking.IsCancelled) &&
+                    await _context.PaymentBookings.AnyAsync(x => x.BookingID == Booking.ID && x.FinancialClosedAt != null))
+                    throw new InvalidOperationException("نوبت بسته‌شده از نظر مالی قابل جابه‌جایی یا بازگشایی نیست");
 
                 bool hasConfilict = await HasBookingConflictForWorkerOrCustomerAsync(
                     Booking.WorkerID,
@@ -175,12 +182,6 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 Booking.BookingServices = new List<BookingService>();
                 _context.Bookings.Update(Booking);
-                if (!previousBooking.IsCancelled && Booking.IsCancelled)
-                {
-                    await RefundWalletPaymentsForCancelledBookingAsync(Booking.ID);
-                    await ReverseWorkerEarningsForCancelledBookingAsync(Booking.ID);
-                }
-
                 if (nextServices.Any())
                 {
                     await _context.BookingServices.AddRangeAsync(nextServices);
@@ -189,6 +190,11 @@ namespace NobatPlusDATA.DataLayer.Services
                 await _context.SaveChangesAsync();
                 if (previousBooking.Status != Booking.Status || previousBooking.IsCancelled != Booking.IsCancelled)
                 {
+                    if (Booking.IsCancelled || Booking.Status is "2" or "3")
+                    {
+                        var closure = await _billingRep.CloseUnpaidBookingAsync(Booking.ID);
+                        if (!closure.Status) throw new InvalidOperationException(closure.ErrorMessage);
+                    }
                     var billingResult = await _billingRep.ApplyBookingStateAsync(Booking.ID);
                     if (!billingResult.Status) throw new InvalidOperationException(billingResult.ErrorMessage);
                 }
@@ -205,98 +211,6 @@ namespace NobatPlusDATA.DataLayer.Services
            
         }
 
-        private async Task RefundWalletPaymentsForCancelledBookingAsync(long bookingId)
-        {
-            var now = DateTime.Now.ToShamsi();
-            var walletPayments = await _context.WalletTransactions
-                .Include(x => x.Wallet)
-                .Include(x => x.Payment)
-                .Where(x =>
-                    x.BookingID == bookingId &&
-                    x.TransactionType == "payment" &&
-                    x.Status == "success")
-                .ToListAsync();
-
-            foreach (var paymentTransaction in walletPayments)
-            {
-                var reference = $"refund:{paymentTransaction.ID}";
-                var alreadyRefunded = await _context.WalletTransactions
-                    .AnyAsync(x => x.ReferenceNumber == reference && x.TransactionType == "refund");
-
-                if (alreadyRefunded)
-                {
-                    continue;
-                }
-
-                paymentTransaction.Wallet.Balance += paymentTransaction.Amount;
-                paymentTransaction.Wallet.UpdateDate = now;
-                _context.Wallets.Update(paymentTransaction.Wallet);
-
-                await _context.WalletTransactions.AddAsync(new WalletTransaction
-                {
-                    CreateDate = now,
-                    UpdateDate = now,
-                    WalletID = paymentTransaction.WalletID,
-                    BookingID = bookingId,
-                    PaymentID = paymentTransaction.PaymentID,
-                    Amount = paymentTransaction.Amount,
-                    TransactionType = "refund",
-                    Status = "success",
-                    TransactionDate = now,
-                    ReferenceNumber = reference,
-                    Description = "برگشت وجه رزرو لغو شده"
-                });
-
-                if (paymentTransaction.Payment != null &&
-                    !await _context.PaymentHistories.AnyAsync(x => x.PaymentID == paymentTransaction.Payment.ID &&
-                        x.PaymentStatus && x.GatewayRequestState == PaymentHistory.RecordedInPerson))
-                {
-                    paymentTransaction.Payment.SetFinancialStatus(PaymentStatusLevel.Refunded);
-                    paymentTransaction.Payment.UpdateDate = now;
-                    _context.Payments.Update(paymentTransaction.Payment);
-                }
-            }
-        }
-
-        private async Task ReverseWorkerEarningsForCancelledBookingAsync(long bookingId)
-        {
-            var earnings = await _context.FinancialTransactions
-                .Include(x => x.FinancialAccount)
-                .Where(x =>
-                    x.BookingID == bookingId &&
-                    x.TransactionType == "earning" &&
-                    x.Status == "success")
-                .ToListAsync();
-
-            var now = DateTime.Now.ToShamsi();
-            foreach (var earning in earnings)
-            {
-                var reference = $"cancellation-reversal:{earning.ID}";
-                var alreadyReversed = await _context.FinancialTransactions
-                    .AnyAsync(x => x.ReferenceNumber == reference && x.TransactionType == "cancellation_reversal");
-                if (alreadyReversed)
-                    continue;
-
-                earning.FinancialAccount.Balance -= earning.Amount;
-                earning.FinancialAccount.UpdateDate = now;
-                _context.FinancialAccounts.Update(earning.FinancialAccount);
-
-                await _context.FinancialTransactions.AddAsync(new FinancialTransaction
-                {
-                    CreateDate = now,
-                    UpdateDate = now,
-                    FinancialAccountID = earning.FinancialAccountID,
-                    BookingID = bookingId,
-                    PaymentID = earning.PaymentID,
-                    Amount = earning.Amount,
-                    TransactionType = "cancellation_reversal",
-                    Status = "success",
-                    TransactionDate = now,
-                    ReferenceNumber = reference,
-                    Description = "اصلاح درآمد نوبت لغوشده"
-                });
-            }
-        }
 
         public async Task<BitResultObject> ExistBookingAsync(long BookingId)
         {
@@ -654,8 +568,13 @@ namespace NobatPlusDATA.DataLayer.Services
             BitResultObject result = new BitResultObject();
             try
             {
+                await using var transaction = await _context.Database.BeginTransactionAsync();
+                await _billingRep.AcquireLockAsync();
+                if (await _context.PaymentBookings.AnyAsync(x => x.BookingID == Booking.ID))
+                    throw new InvalidOperationException("نوبت دارای پرداخت قابل حذف نیست");
                 _context.Bookings.Remove(Booking);
                 await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
                 result.ID = Booking.ID;
                 _context.Entry(Booking).State = EntityState.Detached;
             }

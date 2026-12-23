@@ -10,7 +10,8 @@ public enum PaymentStatusLevel
     Paid = 2,
     PartiallyPaid = 3,
     Failed = 4,
-    Refunded = 5
+    Refunded = 5,
+    Cancelled = 7
 }
 
 public static class PaymentStatusLevels
@@ -45,6 +46,7 @@ public static class PaymentStatusLevels
         PaymentStatusLevel.PartiallyPaid => "partially_paid",
         PaymentStatusLevel.Failed => "failed",
         PaymentStatusLevel.Refunded => "refunded",
+        PaymentStatusLevel.Cancelled => "cancelled",
         _ => null
     };
 
@@ -56,6 +58,7 @@ public static class PaymentStatusLevels
         "partially_paid" => PaymentStatusLevel.PartiallyPaid,
         "failed" => PaymentStatusLevel.Failed,
         "refunded" => PaymentStatusLevel.Refunded,
+        "cancelled" => PaymentStatusLevel.Cancelled,
         _ => PaymentStatusLevel.Unknown
     };
 }

@@ -40,9 +40,10 @@ namespace NobatPlusAPI.Controllers
         IWorkerScheduleBlockRep _WorkerScheduleBlockRep;
         ILogRep _logRep;
         private readonly IMapper _mapper;
+        private readonly IBillingRep _billingRep;
 
 
-        public BookingController(IBookingRep BookingRep,IBookingServiceRep BookingServiceRep,ICustomerRep customerRep,IWorkerRep workerRep,ISettingRep settingRep,ILogRep logRep, IWorkerScheduleBlockRep workerScheduleBlockRep, IMapper mapper)
+        public BookingController(IBookingRep BookingRep,IBookingServiceRep BookingServiceRep,ICustomerRep customerRep,IWorkerRep workerRep,ISettingRep settingRep,ILogRep logRep, IWorkerScheduleBlockRep workerScheduleBlockRep, IMapper mapper, IBillingRep billingRep)
         {
             _BookingRep = BookingRep;
             _BookingServiceRep = BookingServiceRep;
@@ -52,6 +53,7 @@ namespace NobatPlusAPI.Controllers
             _logRep = logRep;
             _WorkerScheduleBlockRep = workerScheduleBlockRep;
             _mapper = mapper;
+            _billingRep = billingRep;
         }
 
         [HttpPost("GetAllBookings_Base")]
@@ -67,6 +69,7 @@ namespace NobatPlusAPI.Controllers
             if (result.Status)
             {
                 var resultVM = _mapper.Map<ListResultObject<BookingVM>>(result);
+                await PopulateRefundsAsync(resultVM.Results);
                 return Ok(resultVM);
             }
 
@@ -183,6 +186,7 @@ namespace NobatPlusAPI.Controllers
                 }
 
                 var resultVM = _mapper.Map<RowResultObject<BookingVM>>(result);
+                if (resultVM.Result != null) await PopulateRefundsAsync(new[] { resultVM.Result });
                 return Ok(resultVM);
             }
             return BadRequest(result);
@@ -483,6 +487,20 @@ namespace NobatPlusAPI.Controllers
             var profiles = await _WorkerRep.GetWorkerProfilesByPersonIdAsync(User.GetCurrentUserId());
             var profileType = User.GetCurrentRoleId() == (long)DbTools.BaseRole.WorkShop ? nameof(DbTools.BaseRole.WorkShop).ToLower() : nameof(DbTools.BaseRole.Worker).ToLower();
             return profiles.Results?.FirstOrDefault(x => x.ProfileType == profileType)?.ID ?? 0;
+        }
+
+        private async Task PopulateRefundsAsync(IEnumerable<BookingVM> bookings)
+        {
+            var rows = bookings.ToList();
+            var role = User.GetCurrentRoleId();
+            var person = User.GetCurrentUserId();
+            var isAdmin = role == (long)DbTools.BaseRole.Admin;
+            var isWorkshop = role == (long)DbTools.BaseRole.WorkShop;
+            var worker = isWorkshop || role == (long)DbTools.BaseRole.Worker ? await GetCurrentWorkerIdAsync() : 0;
+            var provider = worker > 0 ? new PaymentProviderScope(person, worker, isWorkshop) : null;
+            var refunds = (await _billingRep.GetBookingRefundSummariesAsync(rows.Select(x => x.ID).ToArray(), 0, person, isAdmin, provider))
+                .ToLookup(x => x.BookingID);
+            foreach (var row in rows) row.Refunds = refunds[row.ID].ToList();
         }
 
         private async Task<bool> CanAccessBookingAsync(BookingDTO? booking)
