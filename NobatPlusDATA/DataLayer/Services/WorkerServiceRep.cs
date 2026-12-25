@@ -1206,6 +1206,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 join d in _context.Discounts on sd.DiscountId equals d.ID
                 where sd.ServiceManagementId == serviceManagementId
                       && (sd.WorkerId == null || sd.WorkerId <= 0 || sd.WorkerId == workerId)
+                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
                       && d.StartDate <= now && d.EndDate >= now
                       && (
                             (discountId <= 0 && d.CodeRequired == false) ||
@@ -1219,6 +1220,7 @@ namespace NobatPlusDATA.DataLayer.Services
                 join d in _context.Discounts on cd.DiscountId equals d.ID
                 where ( customerId > 0 && cd.CustomerId == customerId)
                       && (cd.WorkerId <= 0 || cd.WorkerId == workerId)
+                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
                       && d.StartDate <= now && d.EndDate >= now
                       && (
                             (discountId <= 0 && d.CodeRequired == false) ||
@@ -1235,7 +1237,8 @@ namespace NobatPlusDATA.DataLayer.Services
                        || ((da.WorkerId == null || da.WorkerId <= 0) && da.AdminId != null && da.AdminId > 0))
                       && !d.ServiceDiscounts.Any()
                       && !d.CustomerDiscounts.Any()
-                      && d.StartDate <= now && d.EndDate >= now
+                                   && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
+                                   && d.StartDate <= now && d.EndDate >= now
                       && (
                             (discountId <= 0 && d.CodeRequired == false) ||
                             (discountId > 0 && d.ID == discountId)
