@@ -85,10 +85,10 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 report.Summary = new CustomerDashboardSummary
                 {
-                    TodayAppointmentsCount = bookings.Count(x => x.BookingDate.Date == today && !x.IsCancelled),
-                    UpcomingAppointmentsCount = bookings.Count(x => x.BookingDate.Date >= today && !x.IsCancelled),
+                    TodayAppointmentsCount = bookings.Count(x => x.BookingDate.Date == today && !x.IsCancelled && x.Status != "6"),
+                    UpcomingAppointmentsCount = bookings.Count(x => x.BookingDate.Date >= today && !x.IsCancelled && x.Status != "6"),
                     CompletedAppointmentsCount = completedBookings.Count,
-                    CancelledAppointmentsCount = bookings.Count(x => x.IsCancelled),
+                    CancelledAppointmentsCount = bookings.Count(x => x.IsCancelled || x.Status == "6"),
                     ActiveDiscountsCount = activeDiscountsCount,
                     UnreadNotificationsCount = notificationsCount,
                     PendingReviewsCount = completedBookings.Count(x => !reviews.Any(r => r.BookingID == x.ID)),
@@ -101,13 +101,13 @@ namespace NobatPlusDATA.DataLayer.Services
                 };
 
                 report.TodayAppointments = bookings
-                    .Where(x => x.BookingDate.Date == today && !x.IsCancelled)
+                    .Where(x => x.BookingDate.Date == today && !x.IsCancelled && x.Status != "6")
                     .OrderBy(x => x.BookingDate)
                     .Select(ToAppointmentDto)
                     .ToList();
 
                 report.UpcomingAppointments = bookings
-                    .Where(x => x.BookingDate.Date >= today && !x.IsCancelled)
+                    .Where(x => x.BookingDate.Date >= today && !x.IsCancelled && x.Status != "6")
                     .OrderBy(x => x.BookingDate)
                     .Take(6)
                     .Select(ToAppointmentDto)
