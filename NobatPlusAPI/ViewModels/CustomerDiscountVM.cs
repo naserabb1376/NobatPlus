@@ -14,6 +14,8 @@ namespace NobatPlusDATA.ViewModels
         public string CustomerName { get; set; }
         public string DiscountCode { get; set; }
         public int DiscountAmount { get; set; }
+        [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+        public NobatPlusDATA.Domain.DiscountDateMode? DiscountDateMode { get; set; }
 
     }
 }

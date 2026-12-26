@@ -3,6 +3,8 @@ using NobatPlusDATA.Domain;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
 
 namespace NobatPlusDATA.ViewModels
 {
@@ -29,6 +31,9 @@ namespace NobatPlusDATA.ViewModels
         public int DiscountPercent { get; set; }          // درصد تخفیف اعمال‌شده
         public decimal PriceAfterDiscount { get; set; }   // قیمت بعد از تخفیف
         public List<WorkerServicePriceVariantPriceVM> PriceVariants { get; set; } = new();
+        [JsonConverter(typeof(StringEnumConverter))]
+        public DiscountDateMode? DiscountDateMode { get; set; }
+        public List<BookingDiscountOfferDto> BookingDiscountOffers { get; set; } = new();
 
     }
 

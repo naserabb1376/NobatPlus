@@ -707,17 +707,8 @@ namespace NobatPlusDATA.DataLayer.Services
                         bookingId,
                         optionValueIds);
 
-                    var discountPercent = await GetApplicableDiscountPercentsQuery(
-         item.WorkerID,
-         item.ServiceManagementID,
-         customerId,
-         discountId,
-         now
-     )
-     .Select(x => (decimal?)x)
-     .MaxAsync() ?? 0m;
-
-                    var discountPercentDecimal = Math.Clamp(Convert.ToDecimal(discountPercent), 0m, 100m);
+                    var (discountPercentDecimal, bookingOffers) = await GetDiscountOptionsAsync(
+                        item.WorkerID, item.ServiceManagementID, customerId, discountId, now);
                     var priceVariants = item.HasDynamicPricing
                         ? await GetPriceVariantItemsAsync(item.WorkerID, item.ServiceManagementID, discountPercentDecimal)
                         : new List<WorkerServicePriceVariantPriceDto>();
@@ -747,6 +738,9 @@ namespace NobatPlusDATA.DataLayer.Services
 
                         DiscountPercent = Convert.ToInt32(discountPercentDecimal),
                         PriceAfterDiscount = priceAfterDiscount,
+                        DiscountDateMode = discountPercentDecimal > 0 ? DiscountDateMode.Payment : null,
+                        BookingDiscountOffers = BuildBookingOffers(bookingOffers, resolvedPricing.Price,
+                            resolvedPricing.DepositPercent, resolvedPricing.VariantId, priceVariants),
                         PriceVariants = priceVariants
                     });
                 }
@@ -820,17 +814,8 @@ namespace NobatPlusDATA.DataLayer.Services
                     0,
                     optionValueIds);
 
-                var discountPercent = await GetApplicableDiscountPercentsQuery(
-                        item.WorkerID,
-                        item.ServiceManagementID,
-                        customerId,
-                        discountId,
-                        now
-                    )
-                    .Select(x => (decimal?)x)
-                    .MaxAsync() ?? 0m;
-
-                discountPercent = Math.Clamp(discountPercent, 0m, 100m);
+                var (discountPercent, bookingOffers) = await GetDiscountOptionsAsync(
+                    item.WorkerID, item.ServiceManagementID, customerId, discountId, now);
                 var priceVariants = item.HasDynamicPricing
                     ? await GetPriceVariantItemsAsync(item.WorkerID, item.ServiceManagementID, discountPercent)
                     : new List<WorkerServicePriceVariantPriceDto>();
@@ -860,6 +845,9 @@ namespace NobatPlusDATA.DataLayer.Services
 
                     DiscountPercent = Convert.ToInt32(discountPercent),
                     PriceAfterDiscount = priceAfterDiscount,
+                    DiscountDateMode = discountPercent > 0 ? DiscountDateMode.Payment : null,
+                    BookingDiscountOffers = BuildBookingOffers(bookingOffers, returnedPrice,
+                        resolvedPricing.DepositPercent, resolvedPricing.VariantId, priceVariants),
                     PriceVariants = priceVariants
                 };
             }
@@ -1192,62 +1180,33 @@ namespace NobatPlusDATA.DataLayer.Services
             return result;
         }
 
-        private IQueryable<int> GetApplicableDiscountPercentsQuery(
-    long workerId,
-    long serviceManagementId,
-    long customerId,
-    long discountId,
-    DateTime now
-)
+        private async Task<(decimal PaymentPercent, List<Discount> BookingOffers)> GetDiscountOptionsAsync(
+            long workerId, long serviceId, long customerId, long discountId, DateTime now)
         {
-            // حالت 1: تخفیف‌های سرویس
-            var serviceDiscounts =
-                from sd in _context.ServiceDiscounts
-                join d in _context.Discounts on sd.DiscountId equals d.ID
-                where sd.ServiceManagementId == serviceManagementId
-                      && (sd.WorkerId == null || sd.WorkerId <= 0 || sd.WorkerId == workerId)
-                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
-                      && d.StartDate <= now && d.EndDate >= now
-                      && (
-                            (discountId <= 0 && d.CodeRequired == false) ||
-                            (discountId > 0 && d.ID == discountId)
-                         )
-                select d.DiscountAmount;
+            var candidates = ServiceDiscountQuery.Candidates(_context, workerId, serviceId, customerId, discountId);
+            var paymentPercent = await ServiceDiscountQuery.Applicable(candidates, now)
+                .Select(d => (int?)d.DiscountAmount).MaxAsync() ?? 0;
+            var today = now.Date;
+            var bookingOffers = await candidates.Where(d => d.DiscountDateMode == DiscountDateMode.Booking &&
+                    d.EndDate >= today)
+                .OrderBy(d => d.StartDate).ThenByDescending(d => d.DiscountAmount).ThenBy(d => d.ID)
+                .ToListAsync();
+            return (paymentPercent, bookingOffers);
+        }
 
-            // حالت 2: تخفیف‌های مشتری
-            var customerDiscounts =
-                from cd in _context.CustomerDiscounts
-                join d in _context.Discounts on cd.DiscountId equals d.ID
-                where ( customerId > 0 && cd.CustomerId == customerId)
-                      && (cd.WorkerId <= 0 || cd.WorkerId == workerId)
-                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
-                      && d.StartDate <= now && d.EndDate >= now
-                      && (
-                            (discountId <= 0 && d.CodeRequired == false) ||
-                            (discountId > 0 && d.ID == discountId)
-                         )
-                select d.DiscountAmount;
+        private static List<BookingDiscountOfferDto> BuildBookingOffers(List<Discount> offers, decimal servicePrice,
+            int depositPercent, long? variantId, List<WorkerServicePriceVariantPriceDto> variants) =>
+            offers.Select(d => new BookingDiscountOfferDto(d.ID, nameof(DiscountDateMode.Booking),
+                d.StartDate.Date, d.EndDate.Date, d.StartDate.ToShamsiString()[..10], d.EndDate.ToShamsiString()[..10],
+                d.CodeRequired, GetOfferPrice(variantId, servicePrice, depositPercent, d.DiscountAmount),
+                variants.Select(v => GetOfferPrice(v.WorkerServicePriceVariantID, v.ServicePrice,
+                    v.DepositPercent, d.DiscountAmount)).ToList())).ToList();
 
-            // حالت 3: تخفیف‌های عمومی (assignment)
-            var assignmentDiscounts =
-                from da in _context.DiscountAssignments
-                join d in _context.Discounts on da.DiscountId equals d.ID
-                where (da.WorkerId == workerId
-                       // اگر می‌خوای AdminId هم "عمومی" حساب شود:
-                       || ((da.WorkerId == null || da.WorkerId <= 0) && da.AdminId != null && da.AdminId > 0))
-                      && !d.ServiceDiscounts.Any()
-                      && !d.CustomerDiscounts.Any()
-                                   && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
-                                   && d.StartDate <= now && d.EndDate >= now
-                      && (
-                            (discountId <= 0 && d.CodeRequired == false) ||
-                            (discountId > 0 && d.ID == discountId)
-                         )
-                select d.DiscountAmount;
-
-            return serviceDiscounts
-                .Concat(customerDiscounts)
-                .Concat(assignmentDiscounts);
+        private static DiscountOfferPriceDto GetOfferPrice(long? variantId, decimal price, int depositPercent, int percent)
+        {
+            var finalPrice = price * (1m - percent / 100m);
+            return new DiscountOfferPriceDto(variantId, price, percent, price - finalPrice, finalPrice,
+                depositPercent, finalPrice * depositPercent / 100m);
         }
 
     }

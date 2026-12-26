@@ -207,6 +207,8 @@ namespace NobatPlusAPI.Tools
          ;
 
             CreateMap<CustomerDiscount, CustomerDiscountVM>()
+      .ForMember(dest => dest.DiscountDateMode, opt => opt.MapFrom(src =>
+          src.Discount == null ? (DiscountDateMode?)null : src.Discount.DiscountDateMode))
 
       .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src =>
           src.Worker != null
@@ -236,6 +238,8 @@ namespace NobatPlusAPI.Tools
               : string.Empty));
 
             CreateMap<DiscountAssignment, DiscountAssignmentVM>()
+      .ForMember(dest => dest.DiscountDateMode, opt => opt.MapFrom(src =>
+          src.Discount == null ? (DiscountDateMode?)null : src.Discount.DiscountDateMode))
 
       .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src =>
           src.Worker != null
@@ -267,11 +271,14 @@ namespace NobatPlusAPI.Tools
             CreateMap<Discount, DiscountVM>()
 
     .ForMember(dest => dest.IsActive, opt => opt.MapFrom(src =>
-        src.StartDate <= DateTime.Now &&
-        src.EndDate >= DateTime.Now))
+        src.IsActive && (src.DiscountDateMode == DiscountDateMode.Booking
+            ? src.EndDate.Date >= DateTime.Today
+            : src.StartDate <= DateTime.Now && src.EndDate >= DateTime.Now)))
 
     .ForMember(dest => dest.IsExpired, opt => opt.MapFrom(src =>
-        src.EndDate < DateTime.Now))
+        src.DiscountDateMode == DiscountDateMode.Booking
+            ? src.EndDate.Date < DateTime.Today
+            : src.EndDate < DateTime.Now))
 
     .ForMember(dest => dest.AssignmentCount, opt => opt.MapFrom(src =>
         src.DiscountAssignments != null
@@ -312,6 +319,8 @@ namespace NobatPlusAPI.Tools
             : new List<long>()));
 
             CreateMap<ServiceDiscount, ServiceDiscountVM>()
+     .ForMember(dest => dest.DiscountDateMode, opt => opt.MapFrom(src =>
+         src.Discount == null ? (DiscountDateMode?)null : src.Discount.DiscountDateMode))
 
      .ForMember(dest => dest.WorkshopName, opt => opt.MapFrom(src =>
          src.Worker != null

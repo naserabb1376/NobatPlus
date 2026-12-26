@@ -1,5 +1,8 @@
 ﻿using Domain;
 using System.ComponentModel.DataAnnotations;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Converters;
+using NobatPlusDATA.Domain;
 
 namespace NobatPlusAPI.Models.Discount
 {
@@ -26,6 +29,10 @@ namespace NobatPlusAPI.Models.Discount
 
         [Display(Name = "اعمال با کد تخفیف")]
         public bool CodeRequired { get; set; } = false;
+
+        [EnumDataType(typeof(DiscountDateMode))]
+        [JsonConverter(typeof(StringEnumConverter))]
+        public DiscountDateMode? DiscountDateMode { get; set; }
 
         [Display(Name = "توضیحات")]
         public string? Description { get; set; }
