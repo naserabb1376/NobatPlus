@@ -715,7 +715,10 @@ namespace NobatPlusDATA.DataLayer.Services
                     basePrice = block.PriceOverride > 0 ? block.PriceOverride.Value : basePrice;
                     depositPercent = block.DepositPercentOverride > 0 ? block.DepositPercentOverride.Value : depositPercent;
                 }
-                var discountPercent = await GetApplicableDiscountPercentAsync(booking.WorkerID, bookingService.ServiceManagementID, booking.CustomerID);
+                var discountPercent = await ServiceDiscountQuery.Applicable(
+                        ServiceDiscountQuery.Candidates(_context, booking.WorkerID, bookingService.ServiceManagementID, booking.CustomerID, 0),
+                        DateTime.Now.ToShamsi(), booking.BookingDate)
+                    .Select(x => (int?)x.DiscountAmount).MaxAsync() ?? 0;
 
                 bookingService.WorkerServicePriceVariantID = variant?.ID;
                 bookingService.UnitPriceSnapshot = basePrice;
@@ -750,8 +753,8 @@ namespace NobatPlusDATA.DataLayer.Services
 
                 var totalDuration = 0;
                 var totalPrice = 0m;
-                var totalDiscountedPrice = 0m;
-                var depositAmount = 0m;
+                var now = DateTime.Now.ToShamsi();
+                var slotPricing = new List<(decimal Price, int Deposit, int PaymentDiscount, List<Discount> BookingOffers)>();
                 foreach (var selected in services)
                 {
                     var service = await _context.WorkerServices.AsNoTracking().SingleOrDefaultAsync(x => x.WorkerID == workerId && x.ServiceManagementID == selected.ServiceID)
@@ -789,19 +792,22 @@ namespace NobatPlusDATA.DataLayer.Services
                             ?? throw new InvalidOperationException("برای گزینه‌های انتخاب‌شده قیمت متغیر فعالی تعریف نشده است.");
                         price = variant.Price; duration = variant.Duration; deposit = variant.DepositPercent;
                     }
-                    var discount = await GetApplicableDiscountPercentAsync(workerId, selected.ServiceID, customerId);
-                    var discounted = price * (1m - discount / 100m);
+                    var discounts = await ServiceDiscountQuery.Candidates(_context, workerId, selected.ServiceID, customerId, 0)
+                        .Where(d => d.DiscountDateMode == DiscountDateMode.Booking ||
+                            (d.DiscountDateMode == DiscountDateMode.Payment && d.StartDate <= now && d.EndDate >= now))
+                        .ToListAsync();
+                    var paymentDiscount = discounts.Where(d => d.DiscountDateMode == DiscountDateMode.Payment)
+                        .Select(d => d.DiscountAmount).DefaultIfEmpty().Max();
+                    slotPricing.Add((price, deposit, paymentDiscount,
+                        discounts.Where(d => d.DiscountDateMode == DiscountDateMode.Booking).ToList()));
                     totalDuration += Convert.ToInt32(duration.TotalMinutes);
                     totalPrice += price;
-                    totalDiscountedPrice += discounted;
-                    depositAmount += discounted * deposit / 100m;
                 }
 
                 var isFixed = string.Equals(worker.BookingCreationMode, "manual", StringComparison.OrdinalIgnoreCase);
                 if (isFixed) totalDuration = NormalizeSlotIntervalMinutes(worker.SlotIntervalMinutes);
                 var restMinutes = Math.Max(0, Convert.ToInt32(worker.RestTime.TotalMinutes));
                 var displayStep = isFixed ? totalDuration + restMinutes : NormalizeSlotIntervalMinutes(worker.SlotIntervalMinutes);
-                var now = DateTime.Now.ToShamsi();
 
                 var workTimes = await _context.WorkTimes.AsNoTracking().Where(x => x.WorkerID == workerId).ToListAsync();
                 var leaves = await _context.WorkerPacifics.AsNoTracking().Where(x => x.WorkerID == workerId && x.PacificStartDate < toDate && x.PacificEndDate > fromDate).ToListAsync();
@@ -828,6 +834,17 @@ namespace NobatPlusDATA.DataLayer.Services
                             var bookingConflict = bookings.Any(x => x.BookingDate < blockEnd && x.BookingDate.AddMinutes(x.Duration + x.Rest) > cursor);
                             if (inRange && !leaveConflict && !bookingConflict)
                             {
+                                var totalDiscountedPrice = 0m;
+                                var depositAmount = 0m;
+                                foreach (var pricing in slotPricing)
+                                {
+                                    var bookingDiscount = pricing.BookingOffers
+                                        .Where(d => ServiceDiscountQuery.AppliesOnBookingDay(d, cursor))
+                                        .Select(d => d.DiscountAmount).DefaultIfEmpty().Max();
+                                    var price = pricing.Price * (1m - Math.Max(pricing.PaymentDiscount, bookingDiscount) / 100m);
+                                    totalDiscountedPrice += price;
+                                    depositAmount += price * pricing.Deposit / 100m;
+                                }
                                 var discountPercent = totalPrice <= 0 ? 0 : Convert.ToInt32(Math.Round((totalPrice - totalDiscountedPrice) * 100m / totalPrice));
                                 daySlots.Add(new PublicBookingSlotDTO
                                 {
@@ -854,23 +871,6 @@ namespace NobatPlusDATA.DataLayer.Services
             return result;
         }
 
-        private async Task<int> GetApplicableDiscountPercentAsync(long workerId, long serviceId, long customerId)
-        {
-            var now = DateTime.Now.ToShamsi();
-            var service = from sd in _context.ServiceDiscounts join d in _context.Discounts on sd.DiscountId equals d.ID where sd.ServiceManagementId == serviceId && (sd.WorkerId == null || sd.WorkerId <= 0 || sd.WorkerId == workerId) && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100 && d.StartDate <= now && d.EndDate >= now && !d.CodeRequired select d.DiscountAmount;
-            var customer = from cd in _context.CustomerDiscounts join d in _context.Discounts on cd.DiscountId equals d.ID where customerId > 0 && cd.CustomerId == customerId && (cd.WorkerId <= 0 || cd.WorkerId == workerId) && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100 && d.StartDate <= now && d.EndDate >= now && !d.CodeRequired select d.DiscountAmount;
-            var assignment = from da in _context.DiscountAssignments
-                             join d in _context.Discounts on da.DiscountId equals d.ID
-                             where (da.WorkerId == workerId ||
-                                    ((da.WorkerId == null || da.WorkerId <= 0) && da.AdminId != null && da.AdminId > 0))
-                                   && !d.ServiceDiscounts.Any()
-                                   && !d.CustomerDiscounts.Any()
-                                   && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
-                                   && d.StartDate <= now && d.EndDate >= now
-                                   && !d.CodeRequired
-                             select d.DiscountAmount;
-            return Math.Clamp(await service.Concat(customer).Concat(assignment).Select(x => (int?)x).MaxAsync() ?? 0, 0, 100);
-        }
 
         private static bool IsManualScheduleMode(string? mode) =>
             string.Equals(mode, "manual-schedule", StringComparison.OrdinalIgnoreCase) ||
@@ -1380,8 +1380,7 @@ namespace NobatPlusDATA.DataLayer.Services
                             continue;
                         }
 
-                        if (!trackedHistory.PaymentStatus || !funded || booking.Status != "6" ||
-                            booking.BookingDate <= DateTime.Now.ToShamsi()) continue;
+                        if (!trackedHistory.PaymentStatus || !funded || booking.Status != "6") continue;
 
                         if (booking.ScheduleBlockID is long blockId &&
                             (!await _context.WorkerScheduleBlocks.AnyAsync(x => x.ID == blockId && x.WorkerID == booking.WorkerID &&

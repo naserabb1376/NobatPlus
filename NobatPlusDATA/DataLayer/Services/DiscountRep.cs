@@ -29,6 +29,7 @@ namespace NobatPlusDATA.DataLayer.Services
             BitResultObject result = new BitResultObject();
             try
             {
+                ValidateDateMode(Discount);
                 await _context.Discounts.AddAsync(Discount);
                 await _context.SaveChangesAsync();
                 result.ID = Discount.ID;
@@ -48,6 +49,7 @@ namespace NobatPlusDATA.DataLayer.Services
             BitResultObject result = new BitResultObject();
             try
             {
+                ValidateDateMode(Discount);
                 if (Discount.DiscountAssignments != null)
                 {
                     var oldAssignments = await _context.DiscountAssignments
@@ -107,6 +109,17 @@ namespace NobatPlusDATA.DataLayer.Services
            
         }
 
+        private static void ValidateDateMode(Discount discount)
+        {
+            if (!Enum.IsDefined(discount.DiscountDateMode))
+                throw new ArgumentException("DiscountDateMode must be Payment or Booking.");
+
+            var start = discount.DiscountDateMode == DiscountDateMode.Booking ? discount.StartDate.Date : discount.StartDate;
+            var end = discount.DiscountDateMode == DiscountDateMode.Booking ? discount.EndDate.Date : discount.EndDate;
+            if (start > end)
+                throw new ArgumentException("Discount start date cannot be after its end date.");
+        }
+
         public async Task<BitResultObject> ExistDiscountAsync(string existType, string keyValue)
         {
             BitResultObject result = new BitResultObject();
@@ -126,7 +139,10 @@ namespace NobatPlusDATA.DataLayer.Services
                     case "validatecode":
                         {
                             var currentDate = DateTime.Now.ToShamsi();
-                            var theDiscount = await _context.Discounts.AsNoTracking().FirstOrDefaultAsync(x => x.DiscountCode.ToLower() == keyValue.ToLower() && x.StartDate <= currentDate && x.EndDate >= currentDate) ?? new Discount();
+                            var theDiscount = await _context.Discounts.AsNoTracking().FirstOrDefaultAsync(x =>
+                                x.DiscountCode.ToLower() == keyValue.ToLower() &&
+                                ((x.DiscountDateMode == DiscountDateMode.Booking && x.IsActive) ||
+                                 (x.DiscountDateMode == DiscountDateMode.Payment && x.StartDate <= currentDate && x.EndDate >= currentDate))) ?? new Discount();
                             discountId = theDiscount.ID;
                             break;
                         }

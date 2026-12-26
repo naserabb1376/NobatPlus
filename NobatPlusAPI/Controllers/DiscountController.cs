@@ -144,6 +144,7 @@ namespace NobatPlusAPI.Controllers
                 StartDate = requestBody.StartDate,
                 EndDate = requestBody.EndDate,
                 DiscountAmount = requestBody.DiscountAmount,
+                DiscountDateMode = requestBody.DiscountDateMode ?? DiscountDateMode.Payment,
                 DiscountCode = requestBody.DiscountCode.GenerateDiscountCode(),
                 UpdateDate = DateTime.Now.ToShamsi(),
                 CodeRequired = requestBody.CodeRequired,
@@ -183,10 +184,11 @@ namespace NobatPlusAPI.Controllers
                 return BadRequest(requestBody);
             }
             var theRow = await _DiscountRep.GetDiscountByIdAsync(requestBody.ID);
-            if (!theRow.Status)
+            if (!theRow.Status || theRow.Result == null)
             {
-                result.Status = theRow.Status;
+                result.Status = false;
                 result.ErrorMessage = theRow.ErrorMessage;
+                return BadRequest(result);
             }
 
             Discount Discount = new Discount()
@@ -198,6 +200,7 @@ namespace NobatPlusAPI.Controllers
                 StartDate = requestBody.StartDate,
                 EndDate = requestBody.EndDate,
                 DiscountAmount = requestBody.DiscountAmount,
+                DiscountDateMode = requestBody.DiscountDateMode ?? theRow.Result.DiscountDateMode,
                 DiscountCode = requestBody.DiscountCode.GenerateDiscountCode(),
                 CodeRequired = requestBody.CodeRequired,
                 DiscountAssignments = requestBody.AdminId.HasValue || requestBody.WorkerId.HasValue

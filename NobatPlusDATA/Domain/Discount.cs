@@ -14,9 +14,11 @@ namespace NobatPlusDATA.Domain
         public DateTime StartDate { get; set; }
         public DateTime EndDate { get; set; }
         public bool CodeRequired { get; set; }
+        public DiscountDateMode DiscountDateMode { get; set; }
 
         public ICollection<DiscountAssignment> DiscountAssignments { get; set; }
         public ICollection<ServiceDiscount> ServiceDiscounts { get; set; }
         public ICollection<CustomerDiscount> CustomerDiscounts { get; set; }
     }
+    public enum DiscountDateMode { Payment = 0, Booking = 1 }
 }

@@ -512,6 +512,7 @@ long discountId = 0
                     select new
                 {
                     BookingID = b.ID,
+                    b.BookingDate,
                     WorkerID = ss.WorkerID,
                     ServiceManagementID = ss.ServiceManagementID,
 
@@ -562,13 +563,13 @@ long discountId = 0
                     {
                         // Older bookings do not have a stored discount.
                         bookingPercent = await GetApplicableDiscountPercentsQuery(
-                                item.WorkerID, item.ServiceManagementID, customerId, 0, now)
+                                item.WorkerID, item.ServiceManagementID, customerId, 0, now, item.BookingDate)
                             .Select(x => (int?)x).MaxAsync();
                     }
 
                     var requestedPercent = discountId > 0
                         ? await GetApplicableDiscountPercentsQuery(
-                                item.WorkerID, item.ServiceManagementID, customerId, discountId, now)
+                                item.WorkerID, item.ServiceManagementID, customerId, discountId, now, item.BookingDate)
                             .Select(x => (int?)x).MaxAsync()
                         : null;
 
@@ -703,63 +704,10 @@ long discountId = 0
             List<long> OptionValueIds,
             string OptionSummary);
 
-        private IQueryable<int> GetApplicableDiscountPercentsQuery(
-  long workerId,
-  long serviceManagementId,
-  long customerId,
-  long discountId,
-  DateTime now
-)
-        {
-            // حالت 1: تخفیف‌های سرویس
-            var serviceDiscounts =
-                from sd in _context.ServiceDiscounts
-                join d in _context.Discounts on sd.DiscountId equals d.ID
-                where sd.ServiceManagementId == serviceManagementId
-                      && (sd.WorkerId == null || sd.WorkerId <= 0 || sd.WorkerId == workerId)
-                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
-                      && d.StartDate <= now && d.EndDate >= now
-                      && (
-                            (discountId <= 0 && d.CodeRequired == false) ||
-                            (discountId > 0 && d.ID == discountId)
-                         )
-                select d.DiscountAmount;
-
-            // حالت 2: تخفیف‌های مشتری
-            var customerDiscounts =
-                from cd in _context.CustomerDiscounts
-                join d in _context.Discounts on cd.DiscountId equals d.ID
-                where (customerId > 0 && cd.CustomerId == customerId)
-                      && (cd.WorkerId <= 0 || cd.WorkerId == workerId)
-                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
-                      && d.StartDate <= now && d.EndDate >= now
-                      && (
-                            (discountId <= 0 && d.CodeRequired == false) ||
-                            (discountId > 0 && d.ID == discountId)
-                         )
-                select d.DiscountAmount;
-
-            // حالت 3: تخفیف‌های عمومی (assignment)
-            var assignmentDiscounts =
-                from da in _context.DiscountAssignments
-                join d in _context.Discounts on da.DiscountId equals d.ID
-                where (da.WorkerId == workerId
-                       // اگر می‌خوای AdminId هم "عمومی" حساب شود:
-                       || ((da.WorkerId == null || da.WorkerId <= 0) && da.AdminId != null && da.AdminId > 0))
-                      && !d.ServiceDiscounts.Any()
-                      && !d.CustomerDiscounts.Any()
-                      && d.IsActive && d.DiscountAmount >= 1 && d.DiscountAmount <= 100
-                      && d.StartDate <= now && d.EndDate >= now
-                      && (
-                            (discountId <= 0 && d.CodeRequired == false) ||
-                            (discountId > 0 && d.ID == discountId)
-                         )
-                select d.DiscountAmount;
-
-            return serviceDiscounts
-                .Concat(customerDiscounts)
-                .Concat(assignmentDiscounts);
-        }
+        private IQueryable<int> GetApplicableDiscountPercentsQuery(long workerId, long serviceId,
+            long customerId, long discountId, DateTime now, DateTime bookingDate) =>
+            ServiceDiscountQuery.Applicable(ServiceDiscountQuery.Candidates(_context, workerId, serviceId, customerId, discountId),
+                now, bookingDate).Select(d => d.DiscountAmount);
 
 
 

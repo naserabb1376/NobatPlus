@@ -103,7 +103,17 @@ namespace NobatPlusDATA.Domain
         public int DiscountPercent { get; set; }          // درصد تخفیف اعمال‌شده
         public decimal PriceAfterDiscount { get; set; }   // قیمت بعد از تخفیف
         public List<WorkerServicePriceVariantPriceDto> PriceVariants { get; set; } = new List<WorkerServicePriceVariantPriceDto>();
+        public DiscountDateMode? DiscountDateMode { get; set; }
+        public List<BookingDiscountOfferDto> BookingDiscountOffers { get; set; } = new();
     }
+
+    public sealed record BookingDiscountOfferDto(long DiscountID, string DiscountDateMode,
+        DateTime BookingStartDate, DateTime BookingEndDate, string BookingStartDateShamsi,
+        string BookingEndDateShamsi, bool CodeRequired, DiscountOfferPriceDto Price,
+        List<DiscountOfferPriceDto> PriceVariants);
+
+    public sealed record DiscountOfferPriceDto(long? WorkerServicePriceVariantID, decimal ServicePrice,
+        int DiscountPercent, decimal DiscountAmount, decimal PriceAfterDiscount, int DepositPercent, decimal DepositAmount);
 
     public class WorkerServicePriceVariantPriceDto
     {
